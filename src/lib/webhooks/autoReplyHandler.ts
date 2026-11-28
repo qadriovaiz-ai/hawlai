@@ -5,7 +5,7 @@ import { resolvePersona } from "@/lib/agents/personas";
 import { getLeadMemory } from "@/lib/businessMemory/getLeadMemory";
 import { INSTAGRAM_TOKEN_SELECT, readInstagramToken, readMetaPageToken } from "@/lib/crypto/oauthSecrets";
 import { fetchCatalog, type CatalogProduct } from "@/lib/claims/businessFacts";
-import { soldOn } from "@/lib/catalog/salesChannel";
+import { soldOn, factsSoldOn } from "@/lib/catalog/salesChannel";
 import { bookingPageUrl } from "@/lib/catalog/catalogItem";
 import { siteUrl } from "@/lib/email/consent";
 import { recordDelivery } from "@/lib/webhooks/deliveryLog";
@@ -123,6 +123,21 @@ async function sendCommentReply(pageAccessToken: string, commentId: string, text
  * is booked, not bought: it carries its duration and where to book, and no
  * stock — so a reply never says a workshop is "in stock".
  */
+/**
+ * What an Instagram reply is told about items sold on the website only
+ * (migration 249): their NAMES and where to find them — never a price or a
+ * booking link, which the reply's facts no longer hold and its guard would
+ * refuse. Null when every item is sold here.
+ */
+export function websiteOnlyFact(items: Pick<CatalogProduct, "name">[], store: string | null): { category: string; title: string; content: string } | null {
+  if (!items.length) return null;
+  return {
+    category: "policy",
+    title: "Sold on our website only, not through Instagram",
+    content: `${items.map((p) => p.name).join(", ")}. If a customer asks about one, say it is available on our website${store ? ` (${store})` : ""} and can't be ordered or booked here. Don't give its price or a booking link in this chat.`,
+  };
+}
+
 export function autoReplyCatalog(items: CatalogProduct[], bookingPage: string | null) {
   return items.map((p) => ({
     name: p.name,
@@ -214,7 +229,18 @@ export async function handleAutoReplyEntry(entry: any, supabase: any, source: "m
   // only product is not offered — not in the reply's catalogue, not
   // matched from a shared post, not orderable. Filtered once, here, so
   // every Instagram path below reads the same list. Facebook is unchanged.
-  const catalogItems = (await fetchCatalog(supabase, dealership.id)).filter((p) => channel !== "instagram" || soldOn(p.salesChannel, "instagram"));
+  const everyItem = await fetchCatalog(supabase, dealership.id);
+  const catalogItems = everyItem.filter((p) => channel !== "instagram" || soldOn(p.salesChannel, "instagram"));
+  // AND THE FACTS THE REPLY IS WRITTEN FROM, AND CHECKED AGAINST, TOO —
+  // the 28 Nov 2026 bug: the catalogue above was filtered, the facts block
+  // was not, and a Website-only service was offered with its booking link.
+  const replyFacts = channel === "instagram" && businessCtx.facts ? factsSoldOn(businessCtx.facts, "instagram") : businessCtx.facts;
+  // What is NOT sold here is still named, so a customer asking about it
+  // hears "that's on our website" rather than "our team will get back to
+  // you". Names and the store's address only — no price, no booking link.
+  const notSoldHere = channel === "instagram" ? everyItem.filter((p) => !soldOn(p.salesChannel, "instagram")) : [];
+  const websiteOnly = websiteOnlyFact(notSoldHere, businessCtx.facts?.links?.store ?? null);
+  const replyKnowledge = websiteOnly ? [...(businessCtx.knowledgeFacts ?? []), websiteOnly] : businessCtx.knowledgeFacts;
   const bookingPage = catalogItems.some((p) => p.kind === "service")
     ? bookingPageUrl((await supabase.from("dealerships").select("booking_slug").eq("id", dealership.id).maybeSingle()).data?.booking_slug, siteUrl())
     : null;
@@ -312,7 +338,7 @@ export async function handleAutoReplyEntry(entry: any, supabase: any, source: "m
         // businessCtx.facts was already gathered for this request and
         // was the one thing this call never received (G-5). Null means
         // the records are unreadable and generateAutoReply refuses.
-        const outcome = await generateAutoReply("dm", text, dealership.dealership_name, dealership.business_category ?? "business", brandProfile, productCatalog, businessCtx.knowledgeFacts, pastInsights, persona.goals, { supabase, dealershipId: dealership.id }, businessCtx.facts, thread.turns);
+        const outcome = await generateAutoReply("dm", text, dealership.dealership_name, dealership.business_category ?? "business", brandProfile, productCatalog, replyKnowledge, pastInsights, persona.goals, { supabase, dealershipId: dealership.id }, replyFacts, thread.turns);
         replyText = outcome.reply;
         if (outcome.reply) {
           // THE SEND IS EVIDENCE ABOUT THE CONNECTION (H2, 27 Nov 2026).
@@ -399,7 +425,7 @@ export async function handleAutoReplyEntry(entry: any, supabase: any, source: "m
         // No pastInsights on the comment path — a public comment has
         // no resolved lead identity (resolveDmLead is DM-only, P2
         // 27a-iii), so there's no specific person's history to draw on.
-        const outcome = await generateAutoReply("comment", text, dealership.dealership_name, dealership.business_category ?? "business", brandProfile, productCatalog, businessCtx.knowledgeFacts, null, persona.goals, { supabase, dealershipId: dealership.id }, businessCtx.facts);
+        const outcome = await generateAutoReply("comment", text, dealership.dealership_name, dealership.business_category ?? "business", brandProfile, productCatalog, replyKnowledge, null, persona.goals, { supabase, dealershipId: dealership.id }, replyFacts);
         replyText = outcome.reply;
         if (outcome.reply) {
           await sendCommentReply(replyToken, commentId, outcome.reply);

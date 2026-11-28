@@ -217,6 +217,8 @@ describe("3. THE REPLY SEES IT", () => {
     const end = src.indexOf("await supabase.from(\"auto_reply_log\").insert(", start);
     expect(start).toBeGreaterThan(-1);
     expect(end).toBeGreaterThan(start);
-    expect(src.slice(start, end)).toMatch(/generateAutoReply\("dm",[\s\S]*?businessCtx\.facts, thread\.turns\)/);
+    // replyFacts: the business's facts as the channel sees them (migration
+    // 249, 28 Nov 2026) — repointed from businessCtx.facts, same handover.
+    expect(src.slice(start, end)).toMatch(/generateAutoReply\("dm",[\s\S]*?replyFacts, thread\.turns\)/);
   });
 });

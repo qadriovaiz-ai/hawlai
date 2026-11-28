@@ -88,9 +88,10 @@ describe("3. INSTAGRAM DM SELLING", () => {
   });
 
   it("THE INSTAGRAM REPLY'S CATALOGUE LEAVES IT OUT — and Facebook's is unchanged — read with comments stripped", () => {
-    expect(code("src/lib/webhooks/autoReplyHandler.ts")).toMatch(
-      /const catalogItems = \(await fetchCatalog\(supabase, dealership\.id\)\)\.filter\(\(p\) => channel !== "instagram" \|\| soldOn\(p\.salesChannel, "instagram"\)\);/
-    );
+    const h = code("src/lib/webhooks/autoReplyHandler.ts");
+    expect(h).toMatch(/const everyItem = await fetchCatalog\(supabase, dealership\.id\);/);
+    expect(h).toMatch(/const catalogItems = everyItem\.filter\(\(p\) => channel !== "instagram" \|\| soldOn\(p\.salesChannel, "instagram"\)\);/);
+    expect(h).toMatch(/const productCatalog = autoReplyCatalog\(catalogItems, bookingPage\);/);
   });
 });
 
@@ -120,5 +121,72 @@ describe("5. WHAT LINKS TO THE WEBSITE PAGE — an Instagram-only product has no
 
   it("AN AD GETS NO PAGE TO SEND PEOPLE TO, as for a business with no store", () => {
     expect(code("src/lib/ads/productSource.ts")).toMatch(/productUrl: site\?\.slug && soldOn\(p\.sales_channel, "website"\) \? hawlaiProductUrl\(site\.slug, p\.id\) : null,/);
+  });
+});
+
+// THE 28 NOV 2026 BUG: "Candle Making Workshop" set to Website only was
+// still offered in an Instagram DM with its price and Calendly link. The
+// catalogue was filtered; the verified-facts block the reply is written
+// from — and checked against — was not.
+describe("6. THE FACTS AN INSTAGRAM REPLY IS WRITTEN FROM", () => {
+  const facts: any = {
+    products: [
+      { name: "Lavender candle", price: 499, salesChannel: "instagram" },
+      { name: "Candle Making Workshop", price: 800, kind: "service", bookingUrl: "https://cal.example.com/workshop", salesChannel: "website" },
+      { name: "Gift box", price: 999 },
+    ],
+    links: { store: "https://shop.example/site/s", products: [{ name: "Gift box", url: "https://shop.example/site/s/products/g" }, { name: "Candle Making Workshop", url: "https://shop.example/site/s/products/w" }], booking: null },
+  };
+
+  it("THE WEBSITE-ONLY SERVICE, ITS PRICE AND ITS LINKS ARE NOT IN THEM", async () => {
+    const { factsSoldOn } = await import("@/lib/claims/businessFacts");
+    const ig = factsSoldOn(facts, "instagram");
+    expect(ig.products.map((p: any) => p.name)).toEqual(["Lavender candle", "Gift box"]);
+    expect(ig.links.products.map((l: any) => l.name)).toEqual(["Gift box"]);
+    expect(ig.links.store).toBe("https://shop.example/site/s");
+    // Nothing else is touched.
+    expect(facts.products).toHaveLength(3);
+  });
+
+  it("SO THE GUARD REFUSES ITS BOOKING LINK in an Instagram reply — the second net", async () => {
+    const { factsSoldOn } = await import("@/lib/claims/businessFacts");
+    const { findUnsupportedLinks } = await import("@/lib/claims/claimCheck");
+    const full: any = {
+      ...facts,
+      businessName: "x", offers: [], ownerFacts: [], site: null, home: null, shipping: null, pillars: [], unreadable: [],
+      allTime: { paidOrders: 0, leads: 0 },
+      brand: { tone: null, voice: null, persona: null, language: null, pillars: [], description: null, colors: [], logoUrl: null },
+    };
+    const reply = "Our workshop is here: https://cal.example.com/workshop";
+    expect(findUnsupportedLinks(reply, full)).toEqual([]);
+    expect(findUnsupportedLinks(reply, factsSoldOn(full, "instagram")).join(" ")).toMatch(/cal\.example\.com/);
+  });
+
+  it("THE HANDLER PASSES THAT VIEW, AND NAMES WHAT ISN'T SOLD HERE — read with comments stripped", () => {
+    const h = code("src/lib/webhooks/autoReplyHandler.ts");
+    expect(h).toMatch(/const replyFacts = channel === "instagram" && businessCtx\.facts \? factsSoldOn\(businessCtx\.facts, "instagram"\) : businessCtx\.facts;/);
+    expect(h).toMatch(/const notSoldHere = channel === "instagram" \? everyItem\.filter\(\(p\) => !soldOn\(p\.salesChannel, "instagram"\)\) : \[\];/);
+    expect(h).toMatch(/const websiteOnly = websiteOnlyFact\(notSoldHere, businessCtx\.facts\?\.links\?\.store \?\? null\);\s*const replyKnowledge = websiteOnly \? \[\.\.\.\(businessCtx\.knowledgeFacts \?\? \[\]\), websiteOnly\] : businessCtx\.knowledgeFacts;/);
+    // Both replies — DM and comment — get the channel's facts, never the whole set.
+    expect(h.match(/generateAutoReply\(/g)?.length).toBe(2);
+    expect(h.match(/productCatalog, replyKnowledge, [^)]*\{ supabase, dealershipId: dealership\.id \}, replyFacts/g)?.length).toBe(2);
+    expect(h).not.toMatch(/generateAutoReply\([^;]*businessCtx\.facts/);
+  });
+});
+
+describe("7. WHAT A CUSTOMER ASKING ABOUT A WEBSITE-ONLY ITEM IS TOLD", () => {
+  it("ITS NAME AND THE STORE — never its price or booking link", async () => {
+    const { websiteOnlyFact } = await import("@/lib/webhooks/autoReplyHandler");
+    const fact = websiteOnlyFact([{ name: "Candle Making Workshop" }], "https://shop.example/site/s")!;
+    expect(fact.content).toBe(
+      "Candle Making Workshop. If a customer asks about one, say it is available on our website (https://shop.example/site/s) and can't be ordered or booked here. Don't give its price or a booking link in this chat."
+    );
+    expect(fact.content).not.toMatch(/₹|calendly|800/i);
+  });
+
+  it("NOTHING WHEN EVERYTHING IS SOLD HERE; no store address when there is no website", async () => {
+    const { websiteOnlyFact } = await import("@/lib/webhooks/autoReplyHandler");
+    expect(websiteOnlyFact([], "https://shop.example")).toBeNull();
+    expect(websiteOnlyFact([{ name: "Gift box" }], null)!.content).toMatch(/^Gift box\. If a customer asks about one, say it is available on our website and can't/);
   });
 });

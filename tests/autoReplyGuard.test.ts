@@ -370,8 +370,14 @@ describe("the handler actually passes the facts", () => {
     const src = readFileSync("src/lib/webhooks/autoReplyHandler.ts", "utf8");
     const calls = src.match(/generateAutoReply\([\s\S]*?\);/g) ?? [];
     expect(calls.length, "expected the DM and comment call sites").toBe(2);
+    // REPOINTED 28 Nov 2026 (migration 249): the facts now arrive as
+    // `replyFacts` — the same facts, seen from the channel, so a Website-
+    // only item is not offered on Instagram. Still never omitted: each
+    // call passes replyFacts, and replyFacts is businessCtx.facts or its
+    // channel view, never anything else.
     for (const call of calls) {
-      expect(call, "a generateAutoReply call without the facts").toMatch(/businessCtx\.facts/);
+      expect(call, "a generateAutoReply call without the facts").toMatch(/\breplyFacts\b/);
     }
+    expect(src).toMatch(/const replyFacts = channel === "instagram" && businessCtx\.facts \? factsSoldOn\(businessCtx\.facts, "instagram"\) : businessCtx\.facts;/);
   });
 });

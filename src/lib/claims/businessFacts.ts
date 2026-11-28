@@ -25,7 +25,8 @@ import { discountUsable } from "@/lib/discounts";
 import { hawlaiProductUrl } from "@/lib/ads/productSource";
 import { effectiveBusinessModels, describeBusinessModels, type BusinessModel } from "@/lib/business/businessModel";
 import { bookingPageUrl, formatDuration, isService } from "@/lib/catalog/catalogItem";
-import { readSalesChannel, type SalesChannel } from "@/lib/catalog/salesChannel";
+import { readSalesChannel, soldOn, type SalesChannel } from "@/lib/catalog/salesChannel";
+export { factsSoldOn } from "@/lib/catalog/salesChannel";
 import { isFactCategory } from "@/lib/business/businessStory";
 import { splitStories, withheldNote } from "./personalStories";
 // Which recorded rows a prompt may use: the founder's rule that story
@@ -616,7 +617,9 @@ export async function gatherBusinessFacts(supabase: any, dealershipId: string): 
       ...(website?.slug && website.published
         ? {
             store: storefrontUrl(website.slug),
-            products: products.filter((p) => p.id).map((p) => ({ name: String(p.name), url: hawlaiProductUrl(website.slug, String(p.id)) })),
+            // NOT an Instagram-only product (migration 249): it has no website
+            // page, and its link was sent in a DM on 28 Nov 2026 — to a 404.
+            products: products.filter((p) => p.id && soldOn(p.sales_channel, "website")).map((p) => ({ name: String(p.name), url: hawlaiProductUrl(website.slug, String(p.id)) })),
           }
         : { store: null, products: [] }),
       // Works whether or not the website is published.

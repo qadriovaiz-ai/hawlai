@@ -277,3 +277,15 @@ describe("images are anchored to the real product (Phase 3 check, before generat
     expect(parts[0].text).toBe("a square graphic");
   });
 });
+
+// THE 28 NOV 2026 BUG (migration 249): an Instagram-only product's website
+// link was sent in a DM — to a page that no longer exists.
+describe("where each item is sold, in the facts themselves", () => {
+  it("AN INSTAGRAM-ONLY PRODUCT HAS NO WEBSITE LINK — the others keep theirs", async () => {
+    tables.products[1].sales_channel = "instagram";
+    const f = await gatherBusinessFacts(db(), "d1");
+    expect(f.links.products.map((l) => l.name)).toEqual(["Lavender candle"]);
+    // It is still a product the business sells — only its link is gone.
+    expect(f.products.map((p) => p.name)).toEqual(["Lavender candle", "Mogra Nights candle"]);
+  });
+});
