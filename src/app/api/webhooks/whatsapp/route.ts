@@ -15,6 +15,7 @@ import { readButtonTaps, handlePaymentTap } from "@/lib/whatsapp/paymentButton";
 import { rememberInWhatsAppChat } from "@/lib/whatsapp/sessionHistory";
 import { readPhotoMessages, addProductFromPhoto, readCaption, storeProductPhoto, photoReplaceName, replacePhotoFromWhatsApp, type PhotoMessage } from "@/lib/whatsapp/photoProduct";
 import { createPublishAction } from "@/lib/publish/create";
+import { normaliseLanguage } from "@/lib/content/language";
 import { createHawlaiShopPlatform } from "@/lib/publish/platforms/hawlaiShop";
 import { downloadWhatsAppMedia } from "@/lib/whatsapp/metaClient";
 import { NextResponse } from "next/server";
@@ -317,6 +318,29 @@ async function handleOneTap(phone: string, payload: string, supabase: ReturnType
  * verified owner, and only on a plan with WhatsApp automation. Anyone
  * else's photo is ignored, not answered.
  */
+/**
+ * What O1's guide needs: the owner's language, one of their own product
+ * names for the example, and whether they have ever added a product from
+ * a photo (the WhatsApp chat's own memory records every photo reply). Any
+ * read that fails gives the plain default — never a thrown photo.
+ */
+async function photoGuideContext(supabase: ReturnType<typeof createServiceClient>, dealershipId: string, phone: string) {
+  const [brand, product] = await Promise.all([
+    supabase.from("brand_profiles").select("preferred_language").eq("dealership_id", dealershipId).maybeSingle(),
+    supabase.from("products").select("name").eq("dealership_id", dealershipId).order("updated_at", { ascending: false }).limit(1),
+  ]);
+  return {
+    language: normaliseLanguage(brand.data?.preferred_language),
+    exampleProduct: (product.data as any)?.[0]?.name ?? null,
+    isFirstPhoto: async () => {
+      const { data, error } = await supabase.from("whatsapp_chat_sessions").select("history").eq("phone_number", phone).maybeSingle();
+      if (error) return false;
+      const history: any[] = Array.isArray((data as any)?.history) ? (data as any).history : [];
+      return !history.some((t) => t?.role === "assistant" && String(t?.content ?? "").startsWith("Added to your products:"));
+    },
+  };
+}
+
 async function handleOnePhoto(photo: PhotoMessage, supabase: ReturnType<typeof createServiceClient>): Promise<void> {
   try {
     const { data: dealership } = await supabase
@@ -374,6 +398,9 @@ async function handleOnePhoto(photo: PhotoMessage, supabase: ReturnType<typeof c
             download: downloadWhatsAppMedia,
             store: (bytes, mimeType) => storeProductPhoto(supabase, dealership.id, bytes, mimeType),
             read: (caption) => readCaption(caption, { supabase, dealershipId: dealership.id }),
+            // O1 (28 Nov 2026): the guide in the owner's language, with one
+            // of their own products as the example, and a one-time tip.
+            ...(await photoGuideContext(supabase, dealership.id, photo.phone)),
           },
           photo
         );

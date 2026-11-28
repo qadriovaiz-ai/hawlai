@@ -24,6 +24,7 @@ import { modelForTask } from "@/lib/aiTaskRouter";
 import { parseModelJson } from "@/lib/ai/modelJson";
 import { normalizePhoneNumber } from "./gupshupClient";
 import { SALES_CHANNELS, type SalesChannel } from "@/lib/catalog/salesChannel";
+import type { CopyLanguage } from "@/lib/content/language";
 
 export type PhotoMessage = { phone: string; mediaId: string; caption: string };
 
@@ -141,8 +142,96 @@ export async function storeProductPhoto(service: any, dealershipId: string, byte
   return service.storage.from("ad-creatives").getPublicUrl(filePath).data.publicUrl;
 }
 
-export const ASK_FOR_CAPTION =
-  "Got the photo. To add it as a product, send it again with a caption — the name, price and stock, like: Red kurta M ₹899 5 pcs. To change an existing product's photo, caption it: photo: <product name>";
+/**
+ * THE GUIDE — O1 of docs/PLAN-PHOTO-PRODUCTS.md, 28 Nov 2026.
+ *
+ * The founder's own first try got the format wrong, and every new owner
+ * will. So a photo that can't be used is answered with what to send, as
+ * copy-ready examples, in the owner's language — not an error alone.
+ *
+ * MULTI-TENANT (Rule 3): the add example is a placeholder, never a kind
+ * of product; the photo-change example uses THE OWNER'S OWN product name
+ * when there is one, which is also the clearest example they could get.
+ */
+export type GuideReason = "no_caption" | "no_name" | "no_price" | "already_exists" | "both_channels";
+
+const GUIDE_TEXT: Record<CopyLanguage, {
+  lead: Record<GuideReason, (name: string | null) => string>;
+  add: string;
+  addExample: string;
+  change: string;
+  channel: string;
+  tip: (example: string) => string;
+}> = {
+  english: {
+    lead: {
+      no_caption: () => "Got the photo, but there's no caption, so nothing was added.",
+      no_name: () => "I couldn't find the product's name in your caption, so nothing was added.",
+      no_price: () => "I couldn't find a price in your caption, so nothing was added.",
+      already_exists: (n) => `"${n}" is already in your products, so nothing was added.`,
+      both_channels: () => "Your caption says both Instagram only and website only, so nothing was added.",
+    },
+    add: "To add a new product, send the photo with its name, price and stock:",
+    addExample: "Product name ₹499 10 pcs",
+    change: "To change a product's photo, send the new photo with:",
+    channel: 'To sell it in one place only, add "instagram only" or "website only".',
+    tip: (e) => `Tip: to change a product's photo later, send the new photo with: ${e}`,
+  },
+  hinglish: {
+    lead: {
+      no_caption: () => "Photo mil gayi, par caption nahi tha, isliye kuch add nahi hua.",
+      no_name: () => "Caption mein product ka naam nahi mila, isliye kuch add nahi hua.",
+      no_price: () => "Caption mein price nahi mila, isliye kuch add nahi hua.",
+      already_exists: (n) => `"${n}" pehle se aapke products mein hai, isliye kuch add nahi hua.`,
+      both_channels: () => "Caption mein Instagram only aur website only dono likha hai, isliye kuch add nahi hua.",
+    },
+    add: "Naya product add karne ke liye photo ke saath naam, price aur stock likhiye:",
+    addExample: "Product ka naam ₹499 10 pcs",
+    change: "Kisi product ki photo badalni ho to nayi photo ke saath likhiye:",
+    channel: 'Sirf ek jagah bechna ho to "instagram only" ya "website only" jodiye.',
+    tip: (e) => `Tip: baad mein kisi product ki photo badalni ho to nayi photo ke saath likhiye: ${e}`,
+  },
+  hindi: {
+    lead: {
+      no_caption: () => "फ़ोटो मिल गई, पर कैप्शन नहीं था, इसलिए कुछ नहीं जोड़ा गया।",
+      no_name: () => "कैप्शन में प्रोडक्ट का नाम नहीं मिला, इसलिए कुछ नहीं जोड़ा गया।",
+      no_price: () => "कैप्शन में दाम नहीं मिला, इसलिए कुछ नहीं जोड़ा गया।",
+      already_exists: (n) => `"${n}" पहले से आपके प्रोडक्ट्स में है, इसलिए कुछ नहीं जोड़ा गया।`,
+      both_channels: () => "कैप्शन में Instagram only और website only दोनों लिखे हैं, इसलिए कुछ नहीं जोड़ा गया।",
+    },
+    add: "नया प्रोडक्ट जोड़ने के लिए फ़ोटो के साथ नाम, दाम और स्टॉक लिखिए:",
+    addExample: "प्रोडक्ट का नाम ₹499 10 pcs",
+    change: "किसी प्रोडक्ट की फ़ोटो बदलनी हो तो नई फ़ोटो के साथ लिखिए:",
+    channel: 'सिर्फ़ एक जगह बेचना हो तो "instagram only" या "website only" जोड़िए।',
+    tip: (e) => `सुझाव: बाद में किसी प्रोडक्ट की फ़ोटो बदलनी हो तो नई फ़ोटो के साथ लिखिए: ${e}`,
+  },
+};
+
+/** The photo-change example: the owner's own product, else a placeholder. */
+function changeExample(language: CopyLanguage, productName: string | null): string {
+  return `photo: ${productName ?? (language === "english" ? "product name" : language === "hindi" ? "प्रोडक्ट का नाम" : "product ka naam")}`;
+}
+
+/**
+ * What to send, with examples. `exampleProduct` is one of the owner's own
+ * products; for "already exists" the product they named is the example.
+ */
+export function photoGuide(reason: GuideReason, language: CopyLanguage, exampleProduct: string | null, named: string | null = null): string {
+  const t = GUIDE_TEXT[language];
+  const change = changeExample(language, reason === "already_exists" && named ? named : exampleProduct);
+  // Already there: changing its photo is almost certainly what was meant,
+  // so that comes first.
+  if (reason === "already_exists") return `${t.lead.already_exists(named)}\n\n${t.change}\n${change}`;
+  return `${t.lead[reason](named)}\n\n${t.add}\n${t.addExample}\n\n${t.change}\n${change}\n\n${t.channel}`;
+}
+
+/** The one-line tip after an owner's FIRST product from a photo. */
+export function firstPhotoTip(language: CopyLanguage, productName: string): string {
+  return GUIDE_TEXT[language].tip(changeExample(language, productName));
+}
+
+/** Kept for callers that have no language: the Hinglish default (normaliseLanguage). */
+export const ASK_FOR_CAPTION = photoGuide("no_caption", "hinglish", null);
 
 /**
  * E3 (28 Nov 2026): "photo: Clay mug" asks to REPLACE that product's main
@@ -212,20 +301,28 @@ export async function addProductFromPhoto(
     download: (mediaId: string) => Promise<{ bytes: Buffer; mimeType: string }>;
     store: (bytes: Buffer, mimeType: string) => Promise<string>;
     read: (caption: string) => Promise<any | null>;
+    /** The owner's language (brand_profiles); Hinglish when not given, as everywhere. */
+    language?: CopyLanguage;
+    /** One of the owner's own product names, for the guide's example. */
+    exampleProduct?: string | null;
+    /** True when this owner has never added a product from a photo before. */
+    isFirstPhoto?: () => Promise<boolean>;
   },
   photo: PhotoMessage
 ): Promise<string> {
-  if (!photo.caption) return ASK_FOR_CAPTION;
+  const language = deps.language ?? "hinglish";
+  const guide = (reason: GuideReason, named: string | null = null) => photoGuide(reason, language, deps.exampleProduct ?? null, named);
+  if (!photo.caption) return guide("no_caption");
 
   // Where it is sold — read first, and taken out of what the model reads.
   const where = captionSalesChannel(photo.caption);
-  if (!where.ok) return 'Your caption says both Instagram only and website only, so nothing was added. Send it again with one — "instagram only", "website only" — or neither, to sell it on both.';
+  if (!where.ok) return guide("both_channels");
   const caption = where.rest;
 
   const reading = await deps.read(caption);
   if (!reading) return "I couldn't read that caption just now — please send the photo again in a minute.";
   const checked = checkAgainstCaption(reading, caption);
-  if (!checked.ok) return `I couldn't find ${checked.missing} in your caption, so nothing was added. ${ASK_FOR_CAPTION.replace("Got the photo. ", "")}`;
+  if (!checked.ok) return guide(checked.missing === "the price" ? "no_price" : "no_name");
   const { name, price, inventory } = checked.fields;
 
   // NOT A SECOND COPY of a product that already exists.
@@ -236,7 +333,11 @@ export async function addProductFromPhoto(
     .ilike("name", name)
     .limit(1);
   if (sameError) return "I couldn't check your products just now, so nothing was added. Please try again.";
-  if (Array.isArray(same) && same.length) return `"${name}" is already in your products, so nothing was added. Change it on the Products tab.`;
+  if (Array.isArray(same) && same.length) return guide("already_exists", name);
+  // Asked BEFORE the insert: afterwards, this product would be the one
+  // that makes the owner no longer new. Never throws — no tip is the
+  // safe answer.
+  const first = deps.isFirstPhoto ? await deps.isFirstPhoto().catch(() => false) : false;
 
   let imageUrl: string;
   try {
@@ -256,5 +357,6 @@ export async function addProductFromPhoto(
     sales_channel: where.channel,
   });
   if (error) return `The product couldn't be saved (${error.message}). Please try again.`;
-  return `Added to your products: "${name}" · ₹${price.toLocaleString("en-IN")}${inventory != null ? ` · ${inventory} in stock` : " · stock not tracked"} · Sold on: ${soldOnWords(where.channel)}. Change anything on the Products tab.`;
+  const added = `Added to your products: "${name}" · ₹${price.toLocaleString("en-IN")}${inventory != null ? ` · ${inventory} in stock` : " · stock not tracked"} · Sold on: ${soldOnWords(where.channel)}. Change anything on the Products tab.`;
+  return first ? `${added}\n\n${firstPhotoTip(language, name)}` : added;
 }

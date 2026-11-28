@@ -91,7 +91,8 @@ describe("1b. THE NEW PRODUCT IS SAVED THERE, AND THE REPLY SAYS SO", () => {
     const reply = await addProductFromPhoto(deps({ name: "Red kurta M", price: 899 }), photo("Red kurta M ₹899 insta only website only"));
     expect(inserted).toEqual([]);
     expect(readWith).toEqual([]);
-    expect(reply).toMatch(/^Your caption says both Instagram only and website only, so nothing was added\./);
+    // O1: said in the owner's language (Hinglish by default), then the guide.
+    expect(reply).toMatch(/^Caption mein Instagram only aur website only dono likha hai, isliye kuch add nahi hua\./);
   });
 });
 

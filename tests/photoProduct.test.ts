@@ -5,7 +5,7 @@
 
 import { describe, it, expect, beforeEach } from "vitest";
 import { code } from "./helpers/source";
-import { readPhotoMessages, checkAgainstCaption, addProductFromPhoto, ASK_FOR_CAPTION } from "@/lib/whatsapp/photoProduct";
+import { readPhotoMessages, checkAgainstCaption, addProductFromPhoto, ASK_FOR_CAPTION, photoGuide } from "@/lib/whatsapp/photoProduct";
 
 describe("1. READING A PHOTO MESSAGE", () => {
   it("AN IMAGE WITH ITS MEDIA ID AND CAPTION, FROM ITS SENDER", () => {
@@ -97,14 +97,17 @@ describe("3. ADDING IT", () => {
   it("NO PRICE IN THE CAPTION: NOTHING ADDED, AND IT SAYS WHICH THING WAS MISSING", async () => {
     reading = { name: "Red Kurta M", price: 899 };
     const reply = await addProductFromPhoto(deps(), photo("Red kurta M, 5 pcs"));
-    expect(reply).toMatch(/couldn't find the price in your caption, so nothing was added/);
+    // O1 (28 Nov 2026): the reason, then the guide — in the owner's language (Hinglish by default).
+    expect(reply).toBe(photoGuide("no_price", "hinglish", null));
+    expect(reply).toMatch(/^Caption mein price nahi mila, isliye kuch add nahi hua\./);
     expect(inserted).toEqual([]);
     expect(stored).toEqual([]);
   });
 
   it("A PRODUCT THAT ALREADY EXISTS IS NOT ADDED TWICE", async () => {
     existing = [{ id: "p1" }];
-    expect(await addProductFromPhoto(deps(), photo("Red kurta M ₹899 5 pcs"))).toMatch(/already in your products/);
+    // O1: and how to change ITS photo, since that is almost certainly what was meant.
+    expect(await addProductFromPhoto(deps(), photo("Red kurta M ₹899 5 pcs"))).toBe(photoGuide("already_exists", "hinglish", null, "Red Kurta M"));
     expect(inserted).toEqual([]);
   });
 
