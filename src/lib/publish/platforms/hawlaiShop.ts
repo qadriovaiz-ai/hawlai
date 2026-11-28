@@ -35,13 +35,14 @@
 
 import { formatMoney } from "../money";
 import { cleanBookingUrl, cleanDuration, formatDuration } from "@/lib/catalog/catalogItem";
+import { SALES_CHANNELS, isSalesChannel, readSalesChannel } from "@/lib/catalog/salesChannel";
 import { publishLog, publishError } from "../log";
 import type { ActionKey, ExecuteResult, FieldChange, PreviewResult, PublishActionRecord, PublishPlatform } from "../types";
 
 /** The Hawlai storefront prices in rupees — there is no per-store currency setting. */
 const CURRENCY = "INR";
 
-type Field = "price" | "name" | "description" | "inventory" | "compare_price" | "category" | "visibility" | "image" | "duration" | "booking_url";
+type Field = "price" | "name" | "description" | "inventory" | "compare_price" | "category" | "visibility" | "image" | "duration" | "booking_url" | "sales_channel";
 
 const FIELD_BY_ACTION: Partial<Record<ActionKey, Field>> = {
   update_product_price: "price",
@@ -57,6 +58,8 @@ const FIELD_BY_ACTION: Partial<Record<ActionKey, Field>> = {
   // E4 (28 Nov 2026): a SERVICE's length and where its Book button goes.
   update_product_duration: "duration",
   update_product_booking_url: "booking_url",
+  // Where it is sold (migration 249) — the "Sold on" dropdown, from chat.
+  update_product_sales_channel: "sales_channel",
 };
 
 const COLUMN: Record<Field, string> = {
@@ -70,6 +73,7 @@ const COLUMN: Record<Field, string> = {
   image: "images",
   duration: "duration_minutes",
   booking_url: "booking_url",
+  sales_channel: "sales_channel",
 };
 
 const LABEL: Record<Field, string> = {
@@ -83,6 +87,7 @@ const LABEL: Record<Field, string> = {
   image: "Main photo",
   duration: "Duration",
   booking_url: "Booking link",
+  sales_channel: "Sold on",
 };
 
 /** Fields compared and written as rupee amounts; "" means none. */
@@ -101,6 +106,7 @@ type ProductRow = {
   kind?: string | null;
   duration_minutes?: number | null;
   booking_url?: string | null;
+  sales_channel?: string | null;
 };
 
 type ReadResult = { ok: true; product: ProductRow | null } | { ok: false; reason: string };
@@ -138,12 +144,13 @@ export function createHawlaiShopPlatform(deps: { supabase: any }): PublishPlatfo
     "update_product_image",
     "update_product_duration",
     "update_product_booking_url",
+    "update_product_sales_channel",
   ];
 
   async function readProduct(dealershipId: string, productId: string): Promise<ReadResult> {
     const { data, error } = await deps.supabase
       .from("products")
-      .select("id, name, price, description, images, is_active, inventory_count, compare_at_price, category, kind, duration_minutes, booking_url")
+      .select("id, name, price, description, images, is_active, inventory_count, compare_at_price, category, kind, duration_minutes, booking_url, sales_channel")
       .eq("id", productId)
       .eq("dealership_id", dealershipId)
       .maybeSingle();
@@ -202,6 +209,10 @@ export function createHawlaiShopPlatform(deps: { supabase: any }): PublishPlatfo
       if (!b.ok) return { ok: false, reason: "The booking link must be a full web address starting with https://" };
       return { ok: true, value: b.value ?? "" };
     }
+    if (field === "sales_channel") {
+      if (!isSalesChannel(text)) return { ok: false, reason: 'Say where it is sold: "both", "website" or "instagram".' };
+      return { ok: true, value: text };
+    }
     if (field === "image") {
       if (!/^https:\/\/\S+$/.test(text)) return { ok: false, reason: "That photo isn't a stored picture — send it again." };
       return { ok: true, value: text };
@@ -221,6 +232,7 @@ export function createHawlaiShopPlatform(deps: { supabase: any }): PublishPlatfo
     if (field === "image") return firstImage(product.images) ?? "";
     if (field === "duration") return product.duration_minutes == null ? "" : String(product.duration_minutes);
     if (field === "booking_url") return product.booking_url ?? "";
+    if (field === "sales_channel") return readSalesChannel(product.sales_channel);
     return product.description ?? "";
   }
 
@@ -253,6 +265,7 @@ export function createHawlaiShopPlatform(deps: { supabase: any }): PublishPlatfo
     if (field === "image") return value === "" ? "no photo" : "a photo";
     if (field === "duration") return value === "" ? "not set" : formatDuration(Number(value)) ?? value;
     if (field === "booking_url") return value === "" ? "your booking page" : value;
+    if (field === "sales_channel") return SALES_CHANNELS.find((c) => c.value === value)?.label ?? value;
     if (value === "") return "(empty)";
     return `"${value.length > 80 ? `${value.slice(0, 80)}…` : value}"`;
   }
@@ -335,6 +348,8 @@ export function createHawlaiShopPlatform(deps: { supabase: any }): PublishPlatfo
           warnings.push(`Customers who tap Book will go to ${new URL(wanted.value).host} — check it's the right place.`);
         }
         if (field === "booking_url" && wanted.value === "") warnings.push("Without a link, Book goes to your booking page if it is on, otherwise customers see \u201cContact us to book\u201d.");
+        if (field === "sales_channel" && wanted.value === "website") warnings.push("It stops being offered in Instagram DMs — customers who ask are pointed to your website.");
+        if (field === "sales_channel" && wanted.value === "instagram") warnings.push("It disappears from your website, shopping feeds and ads; its page link stops working.");
         if (field === "image") warnings.push("This becomes the photo customers see first — on your store, in Instagram replies and in ads. Any other photos stay.");
       }
       if (product.is_active === false && field !== "visibility") {

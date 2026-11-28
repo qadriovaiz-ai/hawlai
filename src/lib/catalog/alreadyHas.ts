@@ -15,8 +15,9 @@
 
 import type { CatalogProduct } from "@/lib/claims/businessFacts";
 import { parseStatedPrice } from "@/lib/publish/money";
+import { readSalesChannel } from "@/lib/catalog/salesChannel";
 
-export type ProductField = "price" | "name" | "description" | "stock" | "compare_price" | "category" | "visibility" | "duration" | "booking_link";
+export type ProductField = "price" | "name" | "description" | "stock" | "compare_price" | "category" | "visibility" | "duration" | "booking_link" | "sold_on";
 
 /** `value` is as asked, already trimmed — "" means "clear it". */
 export function productAlreadyHas(product: CatalogProduct, field: ProductField, value: string): boolean {
@@ -37,6 +38,7 @@ export function productAlreadyHas(product: CatalogProduct, field: ProductField, 
     return product.durationMinutes != null && Number(value) === product.durationMinutes;
   }
   if (field === "booking_link") return value === (product.bookingUrl ?? "").trim();
+  if (field === "sold_on") return value.toLowerCase() === readSalesChannel(product.salesChannel);
   if (field === "visibility") {
     if (/^show$/i.test(value)) return product.active === true;
     if (/^hide$/i.test(value)) return product.active === false;

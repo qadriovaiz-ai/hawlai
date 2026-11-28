@@ -2901,6 +2901,7 @@ export async function executeTool(
           ["visibility", input.visibility],
           ["duration", input.new_duration_minutes],
           ["booking_link", input.new_booking_url],
+          ["sold_on", input.sold_on],
         ] as const
       ).filter(([, value]) => asked(value));
       if (askedFields.length === 0) return { error: "Tell me what to change — price, name, description, stock, \"was\" price, category, or show/hide." };
@@ -2909,7 +2910,7 @@ export async function executeTool(
       // it had already set alongside it. The old refusal ("one change at
       // a time") named neither field, so the chat dropped the wrong one —
       // the stock — and made a ₹499 → ₹499 price card instead.
-      const FIELD_WORD = { price: "price", name: "name", description: "description", stock: "stock", compare_price: '"was" price', category: "category", visibility: "show/hide", duration: "duration", booking_link: "booking link" } as const;
+      const FIELD_WORD = { price: "price", name: "name", description: "description", stock: "stock", compare_price: '"was" price', category: "category", visibility: "show/hide", duration: "duration", booking_link: "booking link", sold_on: "where it is sold" } as const;
       const oneAtATime = (fields: readonly (readonly [keyof typeof FIELD_WORD, unknown])[]) => {
         const words = fields.map(([f]) => FIELD_WORD[f]);
         return {
@@ -2918,7 +2919,7 @@ export async function executeTool(
       };
       // Settled once the product is known (a field it already has is
       // dropped first); until then, the first one asked.
-      let field = askedFields[0][0] as "price" | "name" | "description" | "stock" | "compare_price" | "category" | "visibility" | "duration" | "booking_link";
+      let field = askedFields[0][0] as "price" | "name" | "description" | "stock" | "compare_price" | "category" | "visibility" | "duration" | "booking_link" | "sold_on";
       const ACTION_FOR_FIELD = {
         price: "update_product_price",
         name: "update_product_name",
@@ -2929,11 +2930,13 @@ export async function executeTool(
         visibility: "update_product_visibility",
         duration: "update_product_duration",
         booking_link: "update_product_booking_url",
+        sold_on: "update_product_sales_channel",
       } as const;
       let fieldValue = String(askedFields[0][1] ?? "").trim();
       const clearedFrom = (f: string, v: string) => (CLEARABLE.has(f) && /^(none|clear|remove|not tracked|unlimited)$/i.test(v) ? "" : v);
       let cleared = clearedFrom(field, fieldValue);
       if (askedFields.some(([f, v]) => f === "visibility" && !/^(show|hide)$/i.test(String(v).trim()))) return { error: 'Say "show" or "hide" for visibility.' };
+      if (askedFields.some(([f, v]) => f === "sold_on" && !/^(both|website|instagram)$/i.test(String(v).trim()))) return { error: 'Say where it is sold: "both", "website" or "instagram".' };
 
       // THE BUSINESS'S OWN STORE FIRST. It is the store nearly every
       // Hawlai business sells from, and the one chat lists products
@@ -3001,6 +3004,8 @@ export async function executeTool(
                         ? { duration: cleared }
                         : field === "booking_link"
                           ? { booking_url: cleared }
+                          : field === "sold_on"
+                            ? { sales_channel: fieldValue.toLowerCase() }
                           : { visibility: /^show$/i.test(fieldValue) ? "shown" : "hidden" };
 
         const service = makeService();

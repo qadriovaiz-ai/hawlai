@@ -84,8 +84,9 @@ describe("3. ADDING IT", () => {
 
   it("THE PRODUCT, ACTIVE, WITH THE PHOTO AS ITS IMAGE — and the seller told exactly what was added", async () => {
     const reply = await addProductFromPhoto(deps(), photo("Red kurta M ₹899 5 pcs"));
-    expect(inserted).toEqual([{ table: "products", row: { dealership_id: "d1", name: "Red Kurta M", price: 899, inventory_count: 5, images: ["https://cdn/website-assets/d1/product-1.jpg"], is_active: true } }]);
-    expect(reply).toBe('Added to your products: "Red Kurta M" · ₹899 · 5 in stock. Change anything on the Products tab.');
+    expect(inserted).toEqual([{ table: "products", row: { dealership_id: "d1", name: "Red Kurta M", price: 899, inventory_count: 5, images: ["https://cdn/website-assets/d1/product-1.jpg"], is_active: true, sales_channel: "both" } }]);
+    // Where it is sold is said too (28 Nov 2026) — nothing named = both.
+    expect(reply).toBe('Added to your products: "Red Kurta M" · ₹899 · 5 in stock · Sold on: Website and Instagram. Change anything on the Products tab.');
   });
 
   it("NO CAPTION: NOTHING ADDED, AND IT SAYS WHAT TO SEND", async () => {

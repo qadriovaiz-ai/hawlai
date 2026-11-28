@@ -228,6 +228,8 @@ describe("what this platform claims it can do", () => {
       "update_product_image",
       "update_product_duration",
       "update_product_booking_url",
+      // 28 Nov 2026: the "Sold on" dropdown, from chat.
+      "update_product_sales_channel",
     ]);
     expect(await platform().preview(action({ actionKey: "create_discount_code" }))).toEqual({
       ok: false,

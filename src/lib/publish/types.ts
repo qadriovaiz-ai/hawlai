@@ -160,7 +160,8 @@ export type ActionKey =
   | "update_product_visibility"
   | "update_product_image"
   | "update_product_duration"
-  | "update_product_booking_url";
+  | "update_product_booking_url"
+  | "update_product_sales_channel";
 
 /**
  * One field changing, in terms a person can check.
@@ -420,6 +421,7 @@ export const ALWAYS_REQUIRES_APPROVAL: readonly ActionKey[] = [
   "update_product_image",
   "update_product_duration",
   "update_product_booking_url",
+  "update_product_sales_channel",
 ];
 
 /** Risk classification, for the approval UI and the audit trail. */
@@ -471,4 +473,5 @@ export const ACTION_RISK: Record<ActionKey, RiskLevel> = {
   update_product_image: "medium",
   update_product_duration: "medium",
   update_product_booking_url: "medium",
+  update_product_sales_channel: "medium",
 };

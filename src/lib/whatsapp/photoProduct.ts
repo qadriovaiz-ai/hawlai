@@ -23,6 +23,7 @@ import { callClaude } from "@/lib/ai/claude";
 import { modelForTask } from "@/lib/aiTaskRouter";
 import { parseModelJson } from "@/lib/ai/modelJson";
 import { normalizePhoneNumber } from "./gupshupClient";
+import { SALES_CHANNELS, type SalesChannel } from "@/lib/catalog/salesChannel";
 
 export type PhotoMessage = { phone: string; mediaId: string; caption: string };
 
@@ -44,6 +45,38 @@ export function readPhotoMessages(body: any): PhotoMessage[] {
 }
 
 export type ProductFields = { name: string; price: number; inventory: number | null };
+
+/**
+ * Where a new product is sold, from the caption — the founder's ask of
+ * 28 Nov 2026: "Instagram only", "website only", or nothing = both.
+ *
+ * READ BY CODE, NOT THE MODEL, like the price check below: a fixed set of
+ * phrases ("instagram only", "only on insta", "sirf website", "website pe
+ * hi"). The phrase is REMOVED before the caption is read, so it can never
+ * become part of the product's name. Both channels named is a question,
+ * not a guess.
+ */
+const CHANNEL_WORD = { instagram: "(?:instagram|insta|ig)", website: "(?:website|web\\s*site|site|web)" } as const;
+function channelPhrase(word: string): RegExp {
+  return new RegExp(`(?:\\b${word}\\s+only\\b|\\bonly\\s+(?:on\\s+)?${word}\\b|\\bsirf\\s+${word}(?:\\s+(?:pe|par|par\\s+hi|pe\\s+hi))?\\b|\\b${word}\\s+(?:pe|par)\\s+hi\\b)`, "gi");
+}
+
+export function captionSalesChannel(caption: string): { ok: true; channel: SalesChannel; rest: string } | { ok: false } {
+  const text = caption ?? "";
+  const insta = channelPhrase(CHANNEL_WORD.instagram);
+  const web = channelPhrase(CHANNEL_WORD.website);
+  const saysInsta = insta.test(text);
+  const saysWeb = web.test(text);
+  if (saysInsta && saysWeb) return { ok: false };
+  const channel: SalesChannel = saysInsta ? "instagram" : saysWeb ? "website" : "both";
+  const rest = text.replace(channelPhrase(CHANNEL_WORD.instagram), " ").replace(channelPhrase(CHANNEL_WORD.website), " ").replace(/\s+/g, " ").trim();
+  return { ok: true, channel, rest };
+}
+
+/** How the reply says where it is sold. */
+export function soldOnWords(channel: SalesChannel): string {
+  return SALES_CHANNELS.find((c) => c.value === channel)?.label ?? "Website and Instagram";
+}
 
 const digitsOf = (n: number) => String(n).replace(/\.0+$/, "");
 const plainCaption = (c: string) => c.replace(/,/g, "");
@@ -184,9 +217,14 @@ export async function addProductFromPhoto(
 ): Promise<string> {
   if (!photo.caption) return ASK_FOR_CAPTION;
 
-  const reading = await deps.read(photo.caption);
+  // Where it is sold — read first, and taken out of what the model reads.
+  const where = captionSalesChannel(photo.caption);
+  if (!where.ok) return 'Your caption says both Instagram only and website only, so nothing was added. Send it again with one — "instagram only", "website only" — or neither, to sell it on both.';
+  const caption = where.rest;
+
+  const reading = await deps.read(caption);
   if (!reading) return "I couldn't read that caption just now — please send the photo again in a minute.";
-  const checked = checkAgainstCaption(reading, photo.caption);
+  const checked = checkAgainstCaption(reading, caption);
   if (!checked.ok) return `I couldn't find ${checked.missing} in your caption, so nothing was added. ${ASK_FOR_CAPTION.replace("Got the photo. ", "")}`;
   const { name, price, inventory } = checked.fields;
 
@@ -215,7 +253,8 @@ export async function addProductFromPhoto(
     inventory_count: inventory,
     images: [imageUrl],
     is_active: true,
+    sales_channel: where.channel,
   });
   if (error) return `The product couldn't be saved (${error.message}). Please try again.`;
-  return `Added to your products: "${name}" · ₹${price.toLocaleString("en-IN")}${inventory != null ? ` · ${inventory} in stock` : " · stock not tracked"}. Change anything on the Products tab.`;
+  return `Added to your products: "${name}" · ₹${price.toLocaleString("en-IN")}${inventory != null ? ` · ${inventory} in stock` : " · stock not tracked"} · Sold on: ${soldOnWords(where.channel)}. Change anything on the Products tab.`;
 }
