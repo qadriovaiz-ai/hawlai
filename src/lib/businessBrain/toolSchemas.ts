@@ -78,7 +78,11 @@ export const TOOLS = [
   },
   {
     name: "generate_content",
-    description: `Generate a marketing content piece. Valid contentType values: ${CONTENT_TYPES.map((t) => t.key).join(", ")}. Use for social posts, blogs, newsletters, sales sequences, hooks, CTAs, content calendars. The "website_copy" type only writes homepage text — it does NOT create a real website. If the person actually wants a website/store built (not just copy), use build_website instead.`,
+    // 29 Nov 2026: the description said only "generate", so after S1-S3 made
+    // a post publishable with "haan CODE" the chat still told the owner it
+    // couldn't post from chat and sent him to the dashboard — without ever
+    // calling this tool. What the tool does is said here, plainly.
+    description: `Generate a marketing content piece. Valid contentType values: ${CONTENT_TYPES.map((t) => t.key).join(", ")}. Use for social posts, blogs, newsletters, sales sequences, hooks, CTAs, content calendars. The "website_copy" type only writes homepage text — it does NOT create a real website. If the person actually wants a website/store built (not just copy), use build_website instead. POSTING: for instagram_post and facebook_post this ALSO makes the post ready to publish — the owner approves it on the card, or on WhatsApp by replying "haan CODE", and it is posted to that platform right then (with the product's own photo when the post is about one of their products). So call this whenever they ask for a post, including "post it", "schedule it" or "daal do". NEVER tell them to go to the dashboard or the Content Marketing page to post it, and never say you can't post from chat. Don't ask them yourself whether they want it posted or copied, or which platform — this tool asks "Instagram or Facebook?" when they didn't say. A post goes out the moment it is approved; there is no posting at a later time, so if they ask to schedule, say plainly it posts when they approve. If they want both Instagram and Facebook, call this twice: once as instagram_post and once as facebook_post.`,
     input_schema: {
       type: "object",
       properties: {

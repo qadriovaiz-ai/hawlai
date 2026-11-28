@@ -108,3 +108,31 @@ describe("S3 — the preview and the code on WhatsApp", () => {
     expect(code("src/components/chat/MasterChatPage.tsx")).toMatch(/\{artifact\.approval && !artifact\.publish && \(/);
   });
 });
+
+// 29 Nov 2026, the founder's live test: "aaj lavender candle pr post kro",
+// then "schedule it for both instagram and facebook". The chat never called
+// the tool — it said it couldn't post from chat and sent him to the
+// dashboard, because the tool's description only said "generate".
+describe("WHAT THE MODEL IS TOLD THE TOOL DOES", () => {
+  it("A POST IS PUBLISHED ON APPROVAL — 'haan CODE' on WhatsApp — and the chat must not send the owner to the dashboard", async () => {
+    const { TOOLS } = await import("@/lib/businessBrain/toolSchemas");
+    const d: string = (TOOLS as any[]).find((t) => t.name === "generate_content").description;
+    expect(d).toMatch(/for instagram_post and facebook_post this ALSO makes the post ready to publish/);
+    expect(d).toMatch(/on WhatsApp by replying "haan CODE", and it is posted to that platform right then/);
+    expect(d).toMatch(/NEVER tell them to go to the dashboard or the Content Marketing page to post it, and never say you can't post from chat\./);
+  });
+
+  it("IT IS CALLED FOR 'schedule it' TOO — and says plainly a post goes out when approved, not later", async () => {
+    const { TOOLS } = await import("@/lib/businessBrain/toolSchemas");
+    const d: string = (TOOLS as any[]).find((t) => t.name === "generate_content").description;
+    expect(d).toMatch(/including "post it", "schedule it" or "daal do"/);
+    expect(d).toMatch(/there is no posting at a later time, so if they ask to schedule, say plainly it posts when they approve/);
+  });
+
+  it("THE MODEL DOESN'T ASK THE PLATFORM ITSELF; 'both' IS TWO CALLS — two posts, two codes", async () => {
+    const { TOOLS } = await import("@/lib/businessBrain/toolSchemas");
+    const d: string = (TOOLS as any[]).find((t) => t.name === "generate_content").description;
+    expect(d).toMatch(/this tool asks "Instagram or Facebook\?" when they didn't say/);
+    expect(d).toMatch(/If they want both Instagram and Facebook, call this twice: once as instagram_post and once as facebook_post\./);
+  });
+});
