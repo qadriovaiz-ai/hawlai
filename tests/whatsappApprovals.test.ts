@@ -178,7 +178,10 @@ describe("4. THE WEBHOOK DECIDES THROUGH THE ONE SHARED FUNCTION", () => {
     const start = s.indexOf("const reply = parseDecision(text)");
     expect(start).toBeGreaterThan(-1);
     const block = s.slice(start, s.indexOf("runMasterBrainChat("));
-    expect(block).toMatch(/if \(reply\) \{/);
+    // TIGHTENED, 29 Nov 2026: MORE messages reach the chat now, never
+    // fewer. A yes without a code is a decision only when we just showed a
+    // code to answer ("Ha ready hu" had answered the chat's own question).
+    expect(block).toMatch(/if \(reply && isDecisionHere\(text, reply, lastSaid\)\) \{/);
   });
 
   it("IT DECIDES AS THE OWNER, AND THE TRAIL SAYS WHATSAPP", () => {

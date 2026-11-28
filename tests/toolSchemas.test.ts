@@ -93,7 +93,7 @@ import { code, sourceWithComments } from "./helpers/source";
 // new_category and visibility, and its description names them — the
 // founder asked for any product field to be editable from chat and
 // WhatsApp. Same tool, same one-field-per-card rule. One cache warm.
-const FINGERPRINT = "8ed0341a2d412ded0157e25504518a931e535b133065dcb7a3c7ffa892b9747d";
+const FINGERPRINT = "098459c27fab5a04ac2c2f2a0869acb41a8f00b291215a562c2c83c237b1ba73";
 const TOOL_COUNT = 63;
 
 describe("1. ONE DEFINITION, IN ONE PLACE, IN ONE ORDER", () => {

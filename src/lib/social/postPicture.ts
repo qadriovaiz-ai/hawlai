@@ -24,6 +24,46 @@ export function platformsNamed(text: string): Platform[] {
   return out;
 }
 
+type Turn = { role: string; content: string };
+
+/** "dono" / "both". */
+const BOTH = / (dono|donon|donno|both) /;
+/** A fresh request, not an answer: an older request's platform isn't its. */
+const NEW_REQUEST = / (post|posts|caption|banao|bana|banado|likho|create|make|write|publish|daalo|daal|schedule) /;
+
+/**
+ * The platforms the owner asked for, read across the answers that make up
+ * ONE request.
+ *
+ * THE BUG, 29 Nov 2026: only the latest message was read. "Ha dono k
+ * liye", answering "Instagram aur Facebook dono?", named neither word, so
+ * the owner was asked again.
+ *
+ * Only the owner's words count. "dono" means both only when it answers a
+ * message of ours that named both. An answer to our question carries on
+ * the request it answers. A new request never takes an older one's
+ * platform (decision B: not named means asked).
+ */
+export function platformsForRequest(message: string, history: Turn[]): Platform[] {
+  let said = message;
+  let before = Array.isArray(history) ? history : [];
+  for (let hop = 0; hop < 6; hop += 1) {
+    const named = platformsNamed(said);
+    if (named.length) return named;
+    const ours = before[before.length - 1];
+    if (ours?.role !== "assistant") return [];
+    const words = ` ${norm(said)} `;
+    const asked = String(ours.content ?? "");
+    if (BOTH.test(words) && platformsNamed(asked).length === 2) return ["instagram", "facebook"];
+    if (NEW_REQUEST.test(words) || !asked.includes("?")) return [];
+    const earlier = before[before.length - 2];
+    if (earlier?.role !== "user") return [];
+    said = String(earlier.content ?? "");
+    before = before.slice(0, -2);
+  }
+  return [];
+}
+
 /** Words of a product's name that identify it — not "from", "of", "the". */
 function nameWords(name: string): string[] {
   return norm(name)

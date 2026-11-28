@@ -21,19 +21,22 @@ describe("DECISION B — the platform the owner named, read from their own words
     expect(platformsNamed("big sale")).toEqual([]);
   });
 
-  it("THE TOOL ASKS BEFORE WRITING ANYTHING when no platform was named, and the owner's word overrides the model's", () => {
+  it("THE TOOL ASKS BEFORE WRITING ANYTHING when no platform was named, and a platform they didn't ask for is REFUSED, never converted", () => {
     const src = code("src/lib/agents/masterBrainV2.ts");
     const tool = src.slice(src.indexOf('case "generate_content": {'), src.indexOf('case "generate_seo": {'));
     const ask = tool.indexOf("needs_platform: true,");
     expect(ask).toBeGreaterThan(-1);
-    expect(tool).toMatch(/const said = platformsNamed\(ownerMessage\);\s*if \(!said\.length\) \{\s*return \{\s*needs_platform: true,/);
+    expect(tool).toMatch(/const said = platformsForRequest\(ownerMessage, priorTurns \?\? \[\]\);\s*if \(!said\.length\) \{\s*return \{\s*needs_platform: true,/);
     expect(ask).toBeLessThan(tool.indexOf("await generateContent("));
-    expect(tool).toMatch(/if \(said\.length === 1\) contentType = said\[0\] === "instagram" \? "instagram_post" : "facebook_post";/);
+    // 29 Nov 2026: converting a Facebook call made a second Instagram post.
+    expect(tool).toMatch(/const contentType = String\(input\.contentType\);/);
+    expect(tool).toMatch(/if \(!said\.some\(\(p\) => contentType === `\$\{p\}_post`\)\) \{\s*return \{\s*wrong_platform: true,/);
+    expect(tool.indexOf("wrong_platform: true,")).toBeLessThan(tool.indexOf("await generateContent("));
     expect(tool).toMatch(/await generateContent\(contentType, ctx\.name,/);
   });
 
   it("THE OWNER'S OWN WORDS REACH THE TOOL", () => {
-    expect(code("src/lib/agents/masterBrainV2.ts")).toMatch(/result = await executeTool\(supabase, ctx, block\.name, block\.input, groundingContext, conversationId, message\);/);
+    expect(code("src/lib/agents/masterBrainV2.ts")).toMatch(/result = await executeTool\(supabase, ctx, block\.name, block\.input, groundingContext, conversationId, message, history\);/);
   });
 });
 
@@ -81,27 +84,26 @@ describe("S3 — the preview and the code on WhatsApp", () => {
     publish: { target: "social_post", label: "Publish to your Instagram", payload: { approval_id: ID, image_url: "https://cdn.example/lav.jpg", ...over } },
   });
 
-  it("A POST'S CARD BECOMES A CODE: where it goes, and that the photo above goes with it", () => {
-    const text = cardsForWhatsApp([postCard() as any])!;
-    expect(text).toBe(
-      `Waiting for your OK:\n• ${approvalCode(ID)}: Post to your Instagram — the caption above, with the photo above, exactly as shown. Public as soon as you say haan.\n\nReply "haan ${approvalCode(ID)}" to approve, or "nahi ${approvalCode(ID)}" to reject. Nothing changes until you do.`
-    );
+  it("A POST'S CARD SAYS where it goes and that the photo goes with it — in its OWN message, not the general list", () => {
+    expect(socialPostCard(postCard() as any)).toEqual({
+      id: ID,
+      imageUrl: "https://cdn.example/lav.jpg",
+      line: "Post to your Instagram — the words above, with the photo above, exactly as shown.",
+    });
+    expect(approvalCode(ID)).toBe("5A1E");
+    // lib/whatsapp/postPreview sends it, so it is never listed twice.
+    expect(cardsForWhatsApp([postCard() as any])).toBeNull();
   });
 
   it("WORDS ONLY (Facebook) SAY SO", () => {
     expect(socialPostCard({ publish: { target: "social_post", label: "Publish to your Facebook Page: Shop", payload: { approval_id: ID } } } as any)?.line).toBe(
-      "Post to your Facebook Page: Shop — the caption above, exactly as shown. Public as soon as you say haan."
+      "Post to your Facebook Page: Shop — the words above, exactly as shown."
     );
   });
 
   it("NO APPROVAL ON THE CARD, NO CODE — a card that can't be approved is not offered", () => {
-    expect(cardsForWhatsApp([postCard({ approval_id: null }) as any])).toBeNull();
+    expect(socialPostCard(postCard({ approval_id: null }) as any)).toBeNull();
     expect(socialPostCard({ publish: { target: "website", payload: { approval_id: ID } } } as any)).toBeNull();
-  });
-
-  it("THE PHOTO IS SENT AFTER THE CAPTION AND BEFORE THE CODE — read with comments stripped", () => {
-    const route = code("src/app/api/webhooks/whatsapp/route.ts");
-    expect(route).toMatch(/if \(post\?\.imageUrl\) await sendWhatsAppImage\(phone, post\.imageUrl, "The photo for this post"\);/);
   });
 
   it("THE DASHBOARD CARD IS UNTOUCHED: its own Publish button, no second set of approval buttons", () => {
@@ -132,7 +134,7 @@ describe("WHAT THE MODEL IS TOLD THE TOOL DOES", () => {
   it("THE MODEL DOESN'T ASK THE PLATFORM ITSELF; 'both' IS TWO CALLS — two posts, two codes", async () => {
     const { TOOLS } = await import("@/lib/businessBrain/toolSchemas");
     const d: string = (TOOLS as any[]).find((t) => t.name === "generate_content").description;
-    expect(d).toMatch(/this tool asks "Instagram or Facebook\?" when they didn't say/);
+    expect(d).toMatch(/This tool asks "Instagram or Facebook\?" when they didn't say/);
     expect(d).toMatch(/If they want both Instagram and Facebook, call this twice: once as instagram_post and once as facebook_post\./);
   });
 });

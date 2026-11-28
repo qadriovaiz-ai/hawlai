@@ -84,6 +84,49 @@ export function parseDecision(text: string | null | undefined): Decision | null 
   return { decision: yes ? "approved" : "rejected", code: code ? code[0].toUpperCase() : null };
 }
 
+// Words a bare yes/no may be made of. Anything else in the message
+// ("ready", "thanks", "dono") means it is saying something more than yes.
+const BARE_WORDS = new Set([
+  "approve", "haan", "haa", "ha", "yes", "ok", "okay", "theek", "thik", "sahi", "done",
+  "reject", "nahi", "nahin", "na", "no", "cancel", "mat", "ruko", "rehne",
+  "ji", "hai", "h", "kar", "karo", "kardo", "do", "de", "dijiye", "please", "pls", "it", "this", "ye", "isko",
+]);
+
+/** The codes of the items a message of ours showed ("• 372A: ..."). */
+export function codesShown(said: string | null | undefined): string[] {
+  return [...String(said ?? "").matchAll(/•\s*([0-9A-F]{4}):/gi)].map((m) => m[1].toUpperCase());
+}
+
+/**
+ * Is this message really a decision about something waiting?
+ *
+ * THE BUG, 29 Nov 2026. The chat asked "Ready hain?", the owner answered
+ * "Ha ready hu", and "ha" was taken as approving something: nine old,
+ * unrelated items came back, the first a paid graphic. With ONE item
+ * waiting it would have been worse than confusing. That item would have
+ * been approved, and the money spent, by an answer to another question.
+ *
+ * A message WITH a code is always a decision: it names what it means.
+ * WITHOUT one, it is a decision only when it says nothing but yes or no
+ * AND the last thing we said to the owner showed a code to answer. An
+ * unreadable history counts as "we asked nothing". Otherwise it is
+ * conversation, and the chat (which cannot approve anything) answers it.
+ */
+export function isDecisionHere(text: string, reply: Decision, lastSaid: string | null): boolean {
+  if (reply.code) return true;
+  const words = String(text ?? "").toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.every((w) => BARE_WORDS.has(w)) && codesShown(lastSaid).length > 0;
+}
+
+/**
+ * A bare yes or no may only act on an item we just showed. The only item
+ * now waiting is not always the one the owner was answering: the one they
+ * saw may have been decided elsewhere since.
+ */
+export function wasJustShown(row: Pending, reply: Decision, lastSaid: string | null): boolean {
+  return Boolean(reply.code) || codesShown(lastSaid).includes(shortCode(row.id));
+}
+
 /** Why a message could not be pinned to exactly one waiting thing. */
 export type UnresolvedReason = "none_pending" | "ambiguous" | "unknown_code" | "many_match";
 
@@ -126,8 +169,14 @@ export function resolvePending(pending: Pending[] | null | undefined, reply: Dec
  */
 export function cannotTell(reason: UnresolvedReason, pending: Pending[]): string {
   if (reason === "none_pending") return "Nothing is waiting for you right now.";
-  const list = pending.map((p) => `• ${shortCode(p.id)}: ${p.describe}`).join("\n");
-  const example = `Reply with the code, like "haan ${shortCode(pending[0].id)}".`;
+  // An approval's description already starts with its code; don't say it twice.
+  const list = pending
+    .map((p) => `• ${p.describe.startsWith(`${shortCode(p.id)}: `) ? p.describe : `${shortCode(p.id)}: ${p.describe}`}`)
+    .join("\n");
+  // NEVER A REAL CODE AS THE EXAMPLE. It used to be the oldest item's: on
+  // 29 Nov 2026 the owner was told 'like "haan 123E"', a paid graphic they
+  // had not asked about, and typed exactly that.
+  const example = 'Reply with the code of the one you mean: "haan CODE" to approve it, "nahi CODE" to reject it. If you meant something else, just say it again in a few more words.';
   if (reason === "unknown_code" || reason === "many_match") {
     return `I couldn't match that code. Here's what's waiting:\n\n${list}\n\n${example}`;
   }

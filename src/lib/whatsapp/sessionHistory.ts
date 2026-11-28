@@ -22,6 +22,27 @@ export type HistoryTurn = { role: "user" | "assistant"; content: string };
 /** The longest history kept — the chat reads the last 20 turns. */
 export const HISTORY_KEPT = 60;
 
+/**
+ * The last thing we said to this owner, or null when there is none OR it
+ * can't be read. A bare "haan" is only a decision if this showed a code
+ * (pendingReply.isDecisionHere), so null is the safe answer: nothing is
+ * approved on a history we couldn't see.
+ */
+export async function lastSaidInWhatsAppChat(supabase: any, phone: string): Promise<string | null> {
+  try {
+    const { data, error } = await supabase.from("whatsapp_chat_sessions").select("history").eq("phone_number", phone).maybeSingle();
+    if (error) {
+      console.error(`[whatsapp-history] couldn't read the last message: ${error.message}`);
+      return null;
+    }
+    const last = Array.isArray(data?.history) ? data.history[data.history.length - 1] : null;
+    return last?.role === "assistant" ? String(last.content ?? "") : null;
+  } catch (err: any) {
+    console.error(`[whatsapp-history] couldn't read the last message: ${err?.message ?? err}`);
+    return null;
+  }
+}
+
 export async function rememberInWhatsAppChat(supabase: any, dealershipId: string, phone: string, turns: HistoryTurn[]): Promise<void> {
   const clean = turns.filter((t) => String(t.content ?? "").trim());
   if (!clean.length) return;

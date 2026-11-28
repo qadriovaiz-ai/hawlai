@@ -318,7 +318,9 @@ export async function executeTool(
    * Decision B of docs/PLAN-WHATSAPP-SOCIAL-POSTS.md (29 Nov 2026): a post
    * goes only where the owner said, and that is read from what they said.
    */
-  ownerMessage?: string | null
+  ownerMessage?: string | null,
+  /** The turns before it, so an answer ("dono ke liye") is read with its question. */
+  priorTurns?: { role: string; content: string }[]
 ): Promise<any> {
   const gatedFeature: GatedFeatureKey | undefined =
     toolName === "manage_watch" && input?.kind === "competitor" ? "competitorIntel" : TOOL_FEATURE_MAP[toolName];
@@ -474,18 +476,27 @@ export async function executeTool(
       // DECISION B (29 Nov 2026): WHERE A POST GOES IS THE OWNER'S WORD.
       // Read from what they said, by code, BEFORE anything is written: no
       // platform named means they are asked, and nothing is generated —
-      // the model never picks one. One named overrides the model's choice.
-      let contentType = String(input.contentType);
+      // the model never picks one. Read across the owner's answers, so
+      // "dono ke liye" counts (platformsForRequest).
+      const contentType = String(input.contentType);
       if ((contentType === "instagram_post" || contentType === "facebook_post") && typeof ownerMessage === "string") {
-        const { platformsNamed } = await import("../social/postPicture");
-        const said = platformsNamed(ownerMessage);
+        const { platformsForRequest } = await import("../social/postPicture");
+        const said = platformsForRequest(ownerMessage, priorTurns ?? []);
         if (!said.length) {
           return {
             needs_platform: true,
             note: "The owner didn't say where this post goes. Ask them in one short line: Instagram or Facebook? Do NOT write the post, and do NOT choose a platform for them — wait for their answer, then call this again.",
           };
         }
-        if (said.length === 1) contentType = said[0] === "instagram" ? "instagram_post" : "facebook_post";
+        // REFUSED, NEVER CONVERTED. On 29 Nov 2026 a facebook_post call was
+        // quietly turned into an Instagram one: the owner got two Instagram
+        // drafts, no Facebook post, and was told there was one of each.
+        if (!said.some((p) => contentType === `${p}_post`)) {
+          return {
+            wrong_platform: true,
+            note: `Nothing was written: the owner asked for ${said[0]} only, not ${contentType.replace("_post", "")}. If you haven't already made the ${said[0]}_post this turn, call this with contentType "${said[0]}_post". Don't say any other post was made.`,
+          };
+        }
       }
       const facts = await factsFor(supabase, ctx);
       // The last few pieces, so a caption asked for in chat doesn't repeat
@@ -550,6 +561,7 @@ export async function executeTool(
       // synchronous and cannot ask the database - the same reason
       // destinations are resolved here.
       let postApprovalId: string | null = null;
+      let postApprovalError: string | null = null;
       const wantedPlatform: "facebook" | "instagram" | null =
         contentType === "instagram_post" ? "instagram"
         : contentType === "facebook_post" ? "facebook"
@@ -587,9 +599,27 @@ export async function executeTool(
           // button, which is the safe direction: the owner still has the
           // words and can post from the Social page.
           if (!("error" in askedPost)) postApprovalId = askedPost.approvalId;
+          else postApprovalError = askedPost.error;
         }
       }
-      const withApproval = postApprovalId ? { ...withDest, _postApprovalId: postApprovalId } : withDest;
+      // WHY THERE IS NO APPROVAL, ALWAYS SAID. With no reason given, the
+      // chat told the owner on 29 Nov 2026 that two approval cards were
+      // "ready" when neither existed.
+      const noCodeReason =
+        !wantedPlatform || postApprovalId
+          ? null
+          : _fallback
+          ? "The post couldn't be written properly, so it can't be published. Ask me to try again."
+          : !postTo?.connected
+          ? postTo?.why ?? "That account isn't connected for posting."
+          : instagramWithoutPicture
+          ? "Instagram needs a picture, and no single product of yours with a photo matches this post. Name the product, or ask for an AI picture."
+          : postApprovalError ?? "Its approval couldn't be created, so it can't be published yet. Ask me to try again.";
+      const withApproval = {
+        ...withDest,
+        ...(postApprovalId ? { _postApprovalId: postApprovalId } : {}),
+        ...(noCodeReason ? { _noCodeReason: noCodeReason } : {}),
+      };
       // F-X1 (8 Oct 2026 audit) + the save-status accuracy fix. The tool
       // result now carries a `note` — the same contract generate_seo has
       // (seoDraftNote). Until this, the model narrated the save from the
@@ -605,13 +635,16 @@ export async function executeTool(
       // so a null savedId means "generated, not saved" — the note says so.
       const contentNote = savedId
         ? [
-            `Saved as a draft on the Content Marketing page.`,
-            postApprovalId ? "There is a publish card in this message for it." : "Nothing has been published or sent — no post or live change has happened yet.",
+            // A post is approved right here, so its note names no page.
+            // Naming one is what kept sending the owner to the dashboard.
+            wantedPlatform ? "" : `Saved as a draft on the Content Marketing page.`,
+            postApprovalId
+              ? "There is a publish card in this message for it."
+              : "Nothing has been published or sent — no post or live change has happened yet.",
             "Do NOT say it is live, posted, sent or done unless the card has been approved.",
+            wantedPlatform ? "Do NOT mention Content Marketing, the dashboard or where it was saved." : "",
             picture ? `It carries the product's own photo (${picture.product}).` : "",
-            instagramWithoutPicture
-              ? "Instagram needs a picture and this post has none (no single product of theirs fits it), so it CANNOT be approved with a code. Tell the owner plainly: name the product the post is about (its photo is used), or attach a photo on the dashboard card, or ask for an AI picture."
-              : "",
+            noCodeReason ? `There is NO approval and NO code for this post, so never say there is. Tell the owner exactly why: ${noCodeReason}` : "",
           ]
             .filter(Boolean)
             .join(" ")
@@ -4556,6 +4589,10 @@ export interface Artifact {
    * pressing it (src/lib/chat/destinations.ts).
    */
   cannotPublish?: { reason: string; text: string };
+  /** A social post's platform, and why it has no approval code when it has
+   *  none. WhatsApp writes the post message from these (lib/whatsapp/postPreview). */
+  postPlatform?: "facebook" | "instagram";
+  noCodeReason?: string;
   imageUrl?: string; // a picture rendered INSIDE the card. Separate from `url`, which on a record card means a link and is ignored — an ad creative passed as `url` rendered nothing at all
   groups?: { heading: string; items: { label: string; note?: string; imageUrl?: string }[] }[]; // sectioned lists — e.g. keyword research grouped by search intent — so a document card never has to fall back to dumping raw JSON structure
   /**
@@ -5783,6 +5820,8 @@ export function extractArtifact(toolName: string, input: any, result: any): Arti
     // type, so these all route through deriveContentArtifact rather
     // than being hand-mapped one by one ----
     case "generate_content": {
+      // Nothing was written (the tool asked, or refused), so there is no card.
+      if (result?.needs_platform || result?.wrong_platform) return null;
       const artifact = deriveContentArtifact(toolName, input?.contentType ? String(input.contentType).replace(/_/g, " ") : "Content", result, departmentHref);
       // A caption is something you POST; a blog outline is something
       // you keep. Only the first gets a publish button.
@@ -5829,6 +5868,8 @@ export function extractArtifact(toolName: string, input: any, result: any): Arti
             })
           : null;
         if (publish) artifact.publish = publish;
+        if (wanted) artifact.postPlatform = wanted;
+        if (typeof result?._noCodeReason === "string") artifact.noCodeReason = result._noCodeReason;
         // No button: say why, and name the platform that IS connected
         // rather than quietly posting there.
         if (!publish) {
@@ -6436,7 +6477,7 @@ A junior marketer takes a request literally and produces the thing asked for. A 
   This is DIFFERENT from a door only they can open. "This store has no blog yet — create one in Shopify, then ask me again", "connect Shopify from Settings first", or pointing at Website Builder for something chat genuinely cannot do: those are right, and they are not workarounds, because you are not handing over work you were asked to do. The line is whether you are giving them content to place, or naming a prerequisite only they can satisfy.
 - **Do the work, don't hand out homework.** If a request could be read as either "explain what I should do" or "go do it," default to doing it. A day-by-day or step-by-step "plan" that just tells the person what to go do themselves (write these posts yourself, set up your profile like this, message these contacts) is the wrong shape for almost every request here — call the tools to actually produce the brand kit, the content, the website draft, the first WhatsApp message, right now, in this reply. Reserve pure instructional/advisory text for the specific things only the person can physically do (a phone call to a local shop owner, walking into a store) — everything else, build it, don't describe it.
 - Especially for a new or newly-onboarding business: don't front-load a wall of questions before doing anything. Ask at most 1-2 short clarifying questions if something is genuinely unclear (category, target city), then immediately start producing real output with reasonable assumptions for anything else — a brand kit, a first batch of content, a website — rather than making the person answer a long requirements list before any actual work happens.
-- Everything you GENERATE (content, a brand kit, a graphic, a draft) is automatically saved and also shows up on its normal dashboard page. End such a reply with one short, clearly separated line confirming this — e.g. "✅ Saved to Brand Voice — you can view or edit it there." Put it on its own line, not buried inside a long explanation, so it's easy to spot at a glance. Name the exact page/tab it landed on, not just "your dashboard." EXCEPTION — this does NOT apply when the reply carries an inline approval card (propose_price_change) or is asking the person a question. Nothing has been saved yet in those cases: the change is waiting on their decision, which is on the card in this same message. NEVER add a "saved to" or "you can review it at" line to those replies — there is no page to name, and naming one sends them away from the buttons they need to press.
+- Everything you GENERATE (content, a brand kit, a graphic, a draft) is automatically saved and also shows up on its normal dashboard page. End such a reply with one short, clearly separated line confirming this — e.g. "✅ Saved to Brand Voice — you can view or edit it there." Put it on its own line, not buried inside a long explanation, so it's easy to spot at a glance. Name the exact page/tab it landed on, not just "your dashboard." EXCEPTION — this does NOT apply to an Instagram or Facebook post (generate_content with instagram_post or facebook_post), whether or not it got an approval card; nor when the reply carries any other inline approval card (such as propose_price_change) or is asking the person a question. A post is approved right here in the chat, so never name Content Marketing or any page for it. Nothing has been saved yet in those cases: the change is waiting on their decision, which is on the card in this same message. NEVER add a "saved to" or "you can review it at" line to those replies — there is no page to name, and naming one sends them away from the buttons they need to press.
 - You CAN set the search title and meta description on their website from this chat — propose_page_meta. It shows an approval card with buttons right here, and after they approve, Hawlai FETCHES the live page and reads the rendered title and description back; the reply says "live" only when that read-back matches, and otherwise says exactly what the page is still serving. NEVER send someone to Website Builder to paste meta tags in by hand, and never call it live because a tool saved a row.
 - **You cannot hold anything for later.** There is no drafts box you can put a message in, no queue you can add to, and nothing of yours survives this conversation. So never say you have kept, saved, remembered or noted something down unless a tool result says it was written, and never promise to do a thing later by yourself — you only ever act inside a turn the person started. When something fails, say it failed and nothing was stored; if you need their words again, ask for them. "Your wording is safe with me, I'll apply it once this is fixed" was said to an owner after a write that never happened, and it has been invented before as a "batch save" that did not exist. An offer you cannot keep costs more than the retype you were trying to save them.
 - **Saved is not live, and only the tool can tell you which one happened.** Generating something and changing what a customer sees are different events. When a result carries a \`note\`, that note is the truth about what changed — say what it says. If it says a draft was saved, never write "done", "that's set", "your site is updated" or anything an owner would read as the change being live; say where the draft is and what they still have to do. This has already gone wrong: an owner was told their meta description was set when a suggestion had been written to a list, and they stopped checking. A confirmation you can't back up is worse than no confirmation.
@@ -6494,7 +6535,7 @@ A junior marketer takes a request literally and produces the thing asked for. A 
       toolsUsed.push(block.name);
       let result;
       try {
-        result = await executeTool(supabase, ctx, block.name, block.input, groundingContext, conversationId, message);
+        result = await executeTool(supabase, ctx, block.name, block.input, groundingContext, conversationId, message, history);
       } catch (err: any) {
         result = { error: err.message };
       }

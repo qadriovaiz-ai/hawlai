@@ -98,7 +98,7 @@ export function socialPostCard(a: CardArtifact): { id: string; line: string; ima
   if (typeof id !== "string" || !id.trim()) return null;
   const imageUrl = typeof a.publish.payload?.image_url === "string" && a.publish.payload.image_url ? String(a.publish.payload.image_url) : null;
   const where = String(a.publish.label ?? "Publish").replace(/^Publish to /, "Post to ");
-  return { id, imageUrl, line: `${where} — the caption above${imageUrl ? ", with the photo above" : ""}, exactly as shown. Public as soon as you say haan.` };
+  return { id, imageUrl, line: `${where} — the words above${imageUrl ? ", with the photo above" : ""}, exactly as shown.` };
 }
 
 export function cardsForWhatsApp(artifacts: CardArtifact[]): string | null {
@@ -108,8 +108,9 @@ export function cardsForWhatsApp(artifacts: CardArtifact[]): string | null {
         const what = String(a.cardLine || a.confirm || a.label || "the change above").replace(/\s+/g, " ").trim();
         return { id: a.approval.id, what };
       }
-      const post = socialPostCard(a);
-      return post ? { id: post.id, what: post.line } : null;
+      // A social post is NOT listed here: its own message carries its photo,
+      // its exact words and its code together (lib/whatsapp/postPreview).
+      return null;
     })
     .filter((c): c is { id: string; what: string } => Boolean(c));
   if (!cards.length) return null;

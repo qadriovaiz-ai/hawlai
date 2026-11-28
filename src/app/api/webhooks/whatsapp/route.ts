@@ -5,14 +5,15 @@ import { runMasterBrainChat } from "@/lib/agents/masterBrainV2";
 import { checkAndRecordMessageUsage } from "@/lib/usage/messageLimits";
 import { getDealershipPlanLimits, hasFeature } from "@/lib/plans";
 import { applyApprovalDecision } from "@/lib/approvals/decide";
-import { describeApproval, cardsForWhatsApp, socialPostCard } from "@/lib/whatsapp/approvalReply";
-import { parseDecision, resolvePending, cannotTell, type Pending } from "@/lib/whatsapp/pendingReply";
+import { describeApproval, cardsForWhatsApp } from "@/lib/whatsapp/approvalReply";
+import { postPreviews, replyBesidePosts, sendPostPreviews } from "@/lib/whatsapp/postPreview";
+import { parseDecision, resolvePending, cannotTell, isDecisionHere, wasJustShown, type Pending } from "@/lib/whatsapp/pendingReply";
 import { pendingSuggestionRows, applySuggestionDecision } from "@/lib/whatsapp/suggestionReply";
 import { pendingSuggestions } from "@/lib/onboarding/suggestions";
 import { verifyWhatsAppSender, describeWhatsAppRejection, whatsappChallenge } from "@/lib/whatsapp/verifySender";
 import { recordDeliveryStandalone } from "@/lib/webhooks/deliveryLog";
 import { readButtonTaps, handlePaymentTap } from "@/lib/whatsapp/paymentButton";
-import { rememberInWhatsAppChat } from "@/lib/whatsapp/sessionHistory";
+import { rememberInWhatsAppChat, lastSaidInWhatsAppChat } from "@/lib/whatsapp/sessionHistory";
 import { readPhotoMessages, type PhotoMessage } from "@/lib/whatsapp/photoProduct";
 import { handleProductPhoto, answerWaitingPhoto, keepWaitingPhoto } from "@/lib/catalog/productPhotoTurn";
 import { downloadWhatsAppMedia } from "@/lib/whatsapp/metaClient";
@@ -116,7 +117,12 @@ async function handleOneMessage(phone: string, text: string, supabase: ReturnTyp
     // through to the chat exactly as before, so an ordinary message
     // containing "no" is still an ordinary message.
     const reply = parseDecision(text);
-    if (reply) {
+    // A YES WITHOUT A CODE IS A DECISION ONLY IF WE JUST ASKED FOR ONE
+    // (29 Nov 2026). "Ha ready hu", answering the chat's own question, was
+    // taken as approving something; with one item waiting it would have
+    // been approved. Anything else goes to the chat, which can't approve.
+    const lastSaid = reply && !reply.code ? await lastSaidInWhatsAppChat(supabase, phone) : null;
+    if (reply && isDecisionHere(text, reply, lastSaid)) {
       // REMEMBERED IN THE CHAT (28 Nov 2026, the founder's bug): this
       // decision is handled here, before Master Chat, so the chat never
       // heard about it — and told him an approved price card was still
@@ -166,6 +172,11 @@ async function handleOneMessage(phone: string, text: string, supabase: ReturnTyp
         // costs him one message; guessing costs him whatever the wrong
         // one did.
         await tell(cannotTell(found.reason, pending));
+        return;
+      }
+      // The only item waiting now may not be the one we showed.
+      if (!wasJustShown(found.row, reply, lastSaid)) {
+        await tell(cannotTell("ambiguous", pending));
         return;
       }
 
@@ -265,6 +276,29 @@ ${result.produced.note}` : ""}`
     // conversation either.
     const result = await runMasterBrainChat(supabase, dealership.id, history, text, null, "whatsapp");
 
+    // SOCIAL POSTS ARE SHOWN BY CODE, NOT BY THE MODEL (29 Nov 2026): the
+    // photo, the exact words, then the code, or the exact reason there is
+    // no code. See lib/whatsapp/postPreview.
+    const previews = postPreviews(result.artifacts as any[]);
+    if (previews.length) {
+      const beside = replyBesidePosts(result.reply, result.toolsUsed, result.artifacts as any[], previews);
+      if (beside) await sendWhatsAppText(phone, beside);
+      const shown = await sendPostPreviews(previews, {
+        text: (said) => sendWhatsAppText(phone, said),
+        image: (url) => sendWhatsAppImage(phone, url, "The photo for this post"),
+      });
+      const otherCards = cardsForWhatsApp(result.artifacts as any[]);
+      if (otherCards) await sendWhatsAppText(phone, otherCards);
+      for (const artifact of result.artifacts) {
+        if (artifact.type === "image" && artifact.url) await sendWhatsAppImage(phone, artifact.url, artifact.label);
+      }
+      await rememberInWhatsAppChat(supabase, dealership.id, phone, [
+        { role: "user", content: text },
+        { role: "assistant", content: [beside, ...shown, otherCards].filter(Boolean).join("\n\n") },
+      ]);
+      return;
+    }
+
     // E2 (28 Nov 2026): a card made in this turn, shown the way WhatsApp
     // can — its code, and how to say yes or no. Without it the owner had
     // nothing to type. Remembered WITH the reply, so a later "haan" and the
@@ -275,13 +309,6 @@ ${result.produced.note}` : ""}`
     await supabase.from("whatsapp_chat_sessions").upsert({ dealership_id: dealership.id, phone_number: phone, history: newHistory, updated_at: new Date().toISOString() }, { onConflict: "phone_number" });
 
     await sendWhatsAppText(phone, result.reply);
-    // S3 (29 Nov 2026): A POST'S PHOTO, BEFORE ITS CODE. The owner approves
-    // a picture and a caption together, so the picture is shown here —
-    // after the caption, before "haan CODE" — exactly the one "haan" posts.
-    for (const artifact of result.artifacts) {
-      const post = socialPostCard(artifact as any);
-      if (post?.imageUrl) await sendWhatsAppImage(phone, post.imageUrl, "The photo for this post");
-    }
     if (cards) await sendWhatsAppText(phone, cards);
     for (const artifact of result.artifacts) {
       if (artifact.type === "image" && artifact.url) await sendWhatsAppImage(phone, artifact.url, artifact.label);
