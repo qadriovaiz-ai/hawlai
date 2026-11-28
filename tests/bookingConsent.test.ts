@@ -65,7 +65,11 @@ describe("the booking page", () => {
     expect(page).toContain('<ConsentBanner slug={slug} businessName={dealershipName} source="booking" />');
     // Only once — in the form, not on the "You're booked!" screen (allowing reloads the page).
     expect(page.split("<ConsentBanner").length - 1).toBe(1);
-    const done = page.slice(page.indexOf("if (done) {"), page.indexOf("return (\n    <div className=\"min-h-screen bg-slate-50 px-4 py-10\">"));
+    // The end anchor names the page's background class: classic-slate since
+    // Phase 0 of the redesign (29 Nov 2026) froze this public page's colours.
+    const end = page.indexOf("return (\n    <div className=\"min-h-screen bg-classic-slate-50 px-4 py-10\">");
+    expect(end, "the main form's opening line moved — update this anchor").toBeGreaterThan(-1);
+    const done = page.slice(page.indexOf("if (done) {"), end);
     expect(done).not.toContain("ConsentBanner");
   });
 

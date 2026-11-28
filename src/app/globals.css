@@ -12,8 +12,13 @@
     -moz-osx-font-smoothing: grayscale;
   }
 
+  /* CLASSIC, because this rule reaches EVERY page — customers' stores,
+     booking and report pages included (Phase 0 of docs/PLAN-UI-REDESIGN.md,
+     29 Nov 2026). The redesign changes `slate-*` for the dashboard; a page
+     that never set its own background must not change with it. Hawlai's own
+     screens set the new background themselves (Phase 1). */
   body {
-    @apply bg-slate-50 text-slate-900;
+    @apply bg-classic-slate-50 text-classic-slate-900;
   }
 }
 

@@ -33,45 +33,45 @@ export default async function ClientReportPage({ params }: { params: Promise<{ t
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 px-4 py-10">
+    <div className="min-h-screen bg-classic-slate-50 px-4 py-10">
       <div className="max-w-2xl mx-auto bg-white rounded-2xl shadow-sm p-8 space-y-6">
         <div className="flex items-start justify-between gap-4">
           <div>
-            <p className="text-xs text-slate-400 uppercase tracking-wide">Performance Report</p>
-            <h1 className="text-2xl font-bold text-slate-900">{dealership.dealership_name}</h1>
-            <p className="text-sm text-slate-400">{new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</p>
+            <p className="text-xs text-classic-slate-400 uppercase tracking-wide">Performance Report</p>
+            <h1 className="text-2xl font-bold text-classic-slate-900">{dealership.dealership_name}</h1>
+            <p className="text-sm text-classic-slate-400">{new Date().toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}</p>
           </div>
           {logoUrl && <img src={logoUrl} alt="" className="h-10 object-contain shrink-0" />}
         </div>
 
         <div className="rounded-xl p-4" style={{ backgroundColor: `${accentColor}1A` }}>
           <p className="text-3xl font-bold" style={{ color: accentColor }}>{growth.healthScore}<span className="text-base opacity-70">/100</span></p>
-          <p className="text-sm text-slate-600 mt-1">{growth.headline}</p>
+          <p className="text-sm text-classic-slate-600 mt-1">{growth.headline}</p>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           {cards.map(([label, value]) => (
-            <div key={label} className="bg-slate-100 rounded-lg p-3 text-center">
-              <p className="text-lg font-bold text-slate-800">{value}</p>
-              <p className="text-xs text-slate-400">{label}</p>
+            <div key={label} className="bg-classic-slate-100 rounded-lg p-3 text-center">
+              <p className="text-lg font-bold text-classic-slate-800">{value}</p>
+              <p className="text-xs text-classic-slate-400">{label}</p>
             </div>
           ))}
         </div>
 
         {growth.strengths?.length > 0 && (
           <div>
-            <p className="text-sm font-semibold text-slate-700 mb-1.5">Strengths</p>
-            <ul className="space-y-1">{growth.strengths.map((s: string, i: number) => <li key={i} className="text-sm text-slate-600">• {s}</li>)}</ul>
+            <p className="text-sm font-semibold text-classic-slate-700 mb-1.5">Strengths</p>
+            <ul className="space-y-1">{growth.strengths.map((s: string, i: number) => <li key={i} className="text-sm text-classic-slate-600">• {s}</li>)}</ul>
           </div>
         )}
         {growth.nextActions?.length > 0 && (
           <div>
-            <p className="text-sm font-semibold text-slate-700 mb-1.5">Next Steps</p>
-            <ul className="space-y-1">{growth.nextActions.map((a: string, i: number) => <li key={i} className="text-sm text-slate-600">• {a}</li>)}</ul>
+            <p className="text-sm font-semibold text-classic-slate-700 mb-1.5">Next Steps</p>
+            <ul className="space-y-1">{growth.nextActions.map((a: string, i: number) => <li key={i} className="text-sm text-classic-slate-600">• {a}</li>)}</ul>
           </div>
         )}
 
-        <p className="text-xs text-slate-300 text-center pt-4">{reportFooterText(branding)}</p>
+        <p className="text-xs text-classic-slate-300 text-center pt-4">{reportFooterText(branding)}</p>
       </div>
     </div>
   );

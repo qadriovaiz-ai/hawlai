@@ -21,8 +21,8 @@ function AffiliatesPageInner() {
 
       <div className="max-w-lg mx-auto px-5 py-10 space-y-6">
         <div className="flex gap-2 border-b border-ink/10 pb-3">
-          <button onClick={() => setMode("apply")} className={`text-sm font-medium px-3 py-1.5 rounded-lg ${mode === "apply" ? "bg-brand-600 text-white" : "text-ink/50"}`}>Apply</button>
-          <button onClick={() => setMode("track")} className={`text-sm font-medium px-3 py-1.5 rounded-lg ${mode === "track" ? "bg-brand-600 text-white" : "text-ink/50"}`}>Check my earnings</button>
+          <button onClick={() => setMode("apply")} className={`text-sm font-medium px-3 py-1.5 rounded-lg ${mode === "apply" ? "bg-classic-brand-600 text-white" : "text-ink/50"}`}>Apply</button>
+          <button onClick={() => setMode("track")} className={`text-sm font-medium px-3 py-1.5 rounded-lg ${mode === "track" ? "bg-classic-brand-600 text-white" : "text-ink/50"}`}>Check my earnings</button>
         </div>
 
         {mode === "apply" ? <ApplyForm storeSlug={storeSlug} /> : <TrackEarnings />}
@@ -87,7 +87,7 @@ function ApplyForm({ storeSlug }: { storeSlug: string }) {
       <button
         onClick={submit}
         disabled={submitting || !name.trim() || !slug.trim()}
-        className="w-full text-sm font-mono uppercase tracking-wide bg-brand-600 text-white py-2.5 rounded-sm hover:bg-brand-700 disabled:opacity-50 flex items-center justify-center gap-2"
+        className="w-full text-sm font-mono uppercase tracking-wide bg-classic-brand-600 text-white py-2.5 rounded-sm hover:bg-classic-brand-700 disabled:opacity-50 flex items-center justify-center gap-2"
       >
         {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
         Apply
@@ -126,7 +126,7 @@ function TrackEarnings() {
       </div>
       <div className="flex gap-2">
         <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="e.g. PRIYA10" className="flex-1 text-sm border border-ink/15 rounded-lg px-3 py-2 bg-white font-mono" />
-        <button onClick={lookup} disabled={loading || !code.trim()} className="bg-brand-600 text-white px-4 rounded-sm disabled:opacity-50">
+        <button onClick={lookup} disabled={loading || !code.trim()} className="bg-classic-brand-600 text-white px-4 rounded-sm disabled:opacity-50">
           {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
         </button>
       </div>
@@ -153,7 +153,7 @@ function TrackEarnings() {
             </div>
           </div>
           <div className="border-t border-ink/10 pt-3 flex items-center gap-2">
-            <IndianRupee className="w-4 h-4 text-brand-600" />
+            <IndianRupee className="w-4 h-4 text-classic-brand-600" />
             <p className="text-sm font-semibold">₹{result.commissionOwed.toLocaleString("en-IN")} owed to you</p>
           </div>
         </div>

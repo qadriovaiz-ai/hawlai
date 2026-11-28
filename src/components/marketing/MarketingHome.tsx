@@ -142,7 +142,7 @@ export default async function MarketingHome() {
       {/* ===== HERO ===== */}
       <section className="max-w-6xl mx-auto px-5 sm:px-8 pt-16 pb-20 grid md:grid-cols-2 gap-12 items-center">
         <div>
-          <p className="font-code text-[11px] uppercase tracking-[0.18em] text-brand-600 mb-5">
+          <p className="font-code text-[11px] uppercase tracking-[0.18em] text-classic-brand-600 mb-5">
             One login. Every marketing department.
           </p>
           <h1 className="font-heading font-bold text-[2.6rem] sm:text-6xl leading-[1.05] tracking-tight mb-6">
@@ -156,7 +156,7 @@ export default async function MarketingHome() {
           <div className="flex flex-wrap items-center gap-4">
             <Link
               href="/auth/signup"
-              className="font-code text-sm uppercase tracking-wide bg-brand-600 text-white px-6 py-3.5 rounded-sm hover:bg-brand-700 transition-colors shadow-lg shadow-brand-600/20"
+              className="font-code text-sm uppercase tracking-wide bg-classic-brand-600 text-white px-6 py-3.5 rounded-sm hover:bg-classic-brand-700 transition-colors shadow-lg shadow-classic-brand-600/20"
             >
               Start free — no card
             </Link>
@@ -189,7 +189,7 @@ export default async function MarketingHome() {
       {/* ===== DEPARTMENTS ===== */}
       <section id="departments" className="max-w-6xl mx-auto px-5 sm:px-8 py-24">
         <div className="max-w-xl mb-12">
-          <p className="font-code text-[11px] uppercase tracking-[0.18em] text-brand-600 mb-3">The directory</p>
+          <p className="font-code text-[11px] uppercase tracking-[0.18em] text-classic-brand-600 mb-3">The directory</p>
           <h2 className="font-heading font-bold text-3xl sm:text-4xl tracking-tight mb-4">
             Every department you'd normally hire for, in one AI employee.
           </h2>
@@ -217,7 +217,7 @@ export default async function MarketingHome() {
       <section id="how-it-works" className="bg-ink text-paper">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 py-24 grid md:grid-cols-2 gap-12 items-center">
           <div>
-            <p className="font-code text-[11px] uppercase tracking-[0.18em] text-brand-300 mb-3">Why business owners trust it</p>
+            <p className="font-code text-[11px] uppercase tracking-[0.18em] text-classic-brand-300 mb-3">Why business owners trust it</p>
             <h2 className="font-heading font-bold text-3xl sm:text-4xl tracking-tight mb-6">
               It works fast. It never spends without asking.
             </h2>
@@ -255,7 +255,7 @@ export default async function MarketingHome() {
       {/* ===== PRICING ===== */}
       <section id="pricing" className="max-w-6xl mx-auto px-5 sm:px-8 py-24">
         <div className="text-center max-w-xl mx-auto mb-12">
-          <p className="font-code text-[11px] uppercase tracking-[0.18em] text-brand-600 mb-3">Pricing</p>
+          <p className="font-code text-[11px] uppercase tracking-[0.18em] text-classic-brand-600 mb-3">Pricing</p>
           <h2 className="font-heading font-bold text-3xl sm:text-4xl tracking-tight mb-4">
             Same AI employee. More depth as you grow.
           </h2>
@@ -266,11 +266,11 @@ export default async function MarketingHome() {
             <div
               key={plan.label}
               className={`relative flex flex-col rounded-sm border p-5 ${
-                plan.featured ? "border-brand-600 bg-brand-600/[0.04]" : "border-ink/10 bg-white/40"
+                plan.featured ? "border-classic-brand-600 bg-classic-brand-600/[0.04]" : "border-ink/10 bg-white/40"
               }`}
             >
               {plan.featured && (
-                <span className="absolute -top-3 left-5 font-code text-[9px] uppercase tracking-wide bg-brand-600 text-white px-2 py-1 rounded-sm">
+                <span className="absolute -top-3 left-5 font-code text-[9px] uppercase tracking-wide bg-classic-brand-600 text-white px-2 py-1 rounded-sm">
                   Most picked
                 </span>
               )}
@@ -283,7 +283,7 @@ export default async function MarketingHome() {
               <Link
                 href={plan.href}
                 className={`text-center font-code text-xs uppercase tracking-wide py-2.5 rounded-sm mb-5 transition-colors ${
-                  plan.featured ? "bg-brand-600 text-white hover:bg-brand-700" : "bg-ink/5 text-ink hover:bg-ink/10"
+                  plan.featured ? "bg-classic-brand-600 text-white hover:bg-classic-brand-700" : "bg-ink/5 text-ink hover:bg-ink/10"
                 }`}
               >
                 {plan.cta}
@@ -291,7 +291,7 @@ export default async function MarketingHome() {
               <ul className="space-y-2 text-xs text-ink/70">
                 {plan.features.map((f) => (
                   <li key={f} className="flex items-start gap-2">
-                    <Check className="w-3.5 h-3.5 text-brand-600 shrink-0 mt-0.5" /> {f}
+                    <Check className="w-3.5 h-3.5 text-classic-brand-600 shrink-0 mt-0.5" /> {f}
                   </li>
                 ))}
               </ul>
@@ -311,7 +311,7 @@ export default async function MarketingHome() {
           </h2>
           <Link
             href="/auth/signup"
-            className="inline-block font-code text-sm uppercase tracking-wide bg-brand-600 text-white px-8 py-4 rounded-sm hover:bg-brand-700 transition-colors shadow-lg shadow-brand-600/20"
+            className="inline-block font-code text-sm uppercase tracking-wide bg-classic-brand-600 text-white px-8 py-4 rounded-sm hover:bg-classic-brand-700 transition-colors shadow-lg shadow-classic-brand-600/20"
           >
             Start free — no card
           </Link>

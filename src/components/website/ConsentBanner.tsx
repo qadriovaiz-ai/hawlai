@@ -64,10 +64,10 @@ export default function ConsentBanner({
 
   return (
     <div className="fixed bottom-0 inset-x-0 z-50 p-3 sm:p-4">
-      <div className="mx-auto max-w-3xl rounded-xl border border-slate-200 bg-white shadow-lg p-4 sm:flex sm:items-center sm:gap-4">
+      <div className="mx-auto max-w-3xl rounded-xl border border-classic-slate-200 bg-white shadow-lg p-4 sm:flex sm:items-center sm:gap-4">
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-semibold text-slate-900">Can we use cookies?</p>
-          <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+          <p className="text-sm font-semibold text-classic-slate-900">Can we use cookies?</p>
+          <p className="text-xs text-classic-slate-500 mt-1 leading-relaxed">
             {businessName ? `${businessName} uses` : "We use"} cookies to understand what people look at
             and to show relevant ads. You can say no — the site works exactly the same either way.
           </p>
@@ -75,13 +75,13 @@ export default function ConsentBanner({
         <div className="flex gap-2 mt-3 sm:mt-0 shrink-0">
           <button
             onClick={() => choose("denied")}
-            className="flex-1 sm:flex-none text-xs font-medium px-4 py-2 rounded-lg border border-slate-300 text-slate-600 hover:bg-slate-100 transition-colors"
+            className="flex-1 sm:flex-none text-xs font-medium px-4 py-2 rounded-lg border border-classic-slate-300 text-classic-slate-600 hover:bg-classic-slate-100 transition-colors"
           >
             No thanks
           </button>
           <button
             onClick={() => choose("granted")}
-            className="flex-1 sm:flex-none text-xs font-medium px-4 py-2 rounded-lg bg-brand-600 text-white hover:bg-brand-700 transition-colors"
+            className="flex-1 sm:flex-none text-xs font-medium px-4 py-2 rounded-lg bg-classic-brand-600 text-white hover:bg-classic-brand-700 transition-colors"
           >
             Allow
           </button>

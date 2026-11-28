@@ -63,7 +63,7 @@ export default function CollabsBoardPage() {
                 </div>
                 <button
                   onClick={() => setApplyingTo(l)}
-                  className="text-xs font-mono uppercase tracking-wide bg-brand-600 text-white px-4 py-2 rounded-sm hover:bg-brand-700 transition-colors"
+                  className="text-xs font-mono uppercase tracking-wide bg-classic-brand-600 text-white px-4 py-2 rounded-sm hover:bg-classic-brand-700 transition-colors"
                 >
                   Apply
                 </button>
@@ -75,7 +75,7 @@ export default function CollabsBoardPage() {
         <div className="border-t border-ink/10 pt-6">
           <p className="text-xs text-ink/40">
             Run a business and want to find creators here?{" "}
-            <Link href="/auth/signup" className="text-brand-600 underline">Post a collab on Hawlai</Link>
+            <Link href="/auth/signup" className="text-classic-brand-600 underline">Post a collab on Hawlai</Link>
           </p>
         </div>
       </div>
@@ -155,7 +155,7 @@ function ApplyModal({ listing, onClose }: { listing: Listing; onClose: () => voi
             <button
               onClick={submit}
               disabled={submitting || !name.trim() || !contact.trim()}
-              className="w-full text-sm font-mono uppercase tracking-wide bg-brand-600 text-white py-2.5 rounded-sm hover:bg-brand-700 disabled:opacity-50 flex items-center justify-center gap-2"
+              className="w-full text-sm font-mono uppercase tracking-wide bg-classic-brand-600 text-white py-2.5 rounded-sm hover:bg-classic-brand-700 disabled:opacity-50 flex items-center justify-center gap-2"
             >
               {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
               Send application

@@ -2,7 +2,7 @@ import { createServiceClient } from "@/lib/supabase/service";
 import { notFound } from "next/navigation";
 import Link from "next/link";
 import type { Metadata } from "next";
-import { buttonClasses } from "@/components/ui/buttonClasses";
+import { classicPrimaryButton } from "@/components/classic/classicButton";
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const { slug } = await params;
@@ -30,7 +30,7 @@ export default async function SeoContentPage({ params }: { params: Promise<{ slu
   return (
     <div className="min-h-screen bg-white">
       <div className="max-w-2xl mx-auto px-6 py-14">
-        <p className="text-xs font-medium text-purple-600 uppercase tracking-wide mb-3">{dealershipName}</p>
+        <p className="text-xs font-medium text-classic-purple-600 uppercase tracking-wide mb-3">{dealershipName}</p>
         <h1 className="text-3xl sm:text-4xl font-bold text-neutral-900 mb-8 leading-tight">{page.h1}</h1>
         <div className="space-y-6">
           {(page.sections ?? []).map((s: any, i: number) => (
@@ -42,7 +42,7 @@ export default async function SeoContentPage({ params }: { params: Promise<{ slu
         </div>
         {landingPage?.slug && (
           <div className="mt-10 pt-8 border-t border-neutral-200">
-            <Link href={`/p/${landingPage.slug}`} className={buttonClasses("primary", "md", "inline-block px-6 py-3")}>
+            <Link href={`/p/${landingPage.slug}`} className={classicPrimaryButton("inline-block px-6 py-3")}>
               Get in touch with {dealershipName}
             </Link>
           </div>
