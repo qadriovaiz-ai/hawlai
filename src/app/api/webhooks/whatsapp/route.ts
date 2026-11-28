@@ -14,7 +14,7 @@ import { recordDeliveryStandalone } from "@/lib/webhooks/deliveryLog";
 import { readButtonTaps, handlePaymentTap } from "@/lib/whatsapp/paymentButton";
 import { rememberInWhatsAppChat } from "@/lib/whatsapp/sessionHistory";
 import { readPhotoMessages, type PhotoMessage } from "@/lib/whatsapp/photoProduct";
-import { handleProductPhoto } from "@/lib/catalog/productPhotoTurn";
+import { handleProductPhoto, answerWaitingPhoto, keepWaitingPhoto } from "@/lib/catalog/productPhotoTurn";
 import { downloadWhatsAppMedia } from "@/lib/whatsapp/metaClient";
 import { NextResponse } from "next/server";
 
@@ -234,6 +234,27 @@ ${result.produced.note}` : ""}`
       return;
     }
 
+    // O3 (28 Nov 2026): A PHOTO OF THEIRS IS WAITING FOR ITS WORDS. Only a
+    // message that plainly speaks of it ("ye Lavender candle ki photo hai",
+    // "Tote bag ₹499", "photo: Clay mug") is taken for it; anything else
+    // goes to the chat below as usual. Remembered like every reply made
+    // outside the chat (the DD23 fix).
+    const forPhoto = await answerWaitingPhoto(
+      { supabase, dealershipId: dealership.id, channel: "whatsapp", channelRef: phone, isFirstPhoto: () => firstPhotoOnWhatsApp(supabase, phone) },
+      text
+    ).catch((err: any) => {
+      console.error("[whatsapp] waiting photo check failed:", err?.message ?? err);
+      return null;
+    });
+    if (forPhoto) {
+      await sendWhatsAppText(phone, forPhoto);
+      await rememberInWhatsAppChat(supabase, dealership.id, phone, [
+        { role: "user", content: text },
+        { role: "assistant", content: forPhoto },
+      ]);
+      return;
+    }
+
     const { data: session } = await supabase.from("whatsapp_chat_sessions").select("id, history").eq("phone_number", phone).maybeSingle();
     const history = (session?.history ?? []).slice(-20);
     // `null` conversationId, "whatsapp" surface. There is no chat
@@ -355,6 +376,9 @@ async function handleOnePhoto(photo: PhotoMessage, supabase: ReturnType<typeof c
         channel: "whatsapp",
         download: () => downloadWhatsAppMedia(photo.mediaId),
         isFirstPhoto: () => firstPhotoOnWhatsApp(supabase, photo.phone),
+        // O3: a photo nothing could be done with waits 30 minutes for the
+        // owner's next message.
+        keep: (imageUrl) => keepWaitingPhoto(supabase, dealership.id, "whatsapp", photo.phone, imageUrl),
       },
       photo.caption
     );

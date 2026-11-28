@@ -72,7 +72,7 @@ export function closestNames(caption: string, products: NamedProduct[], limit = 
  * more — English and Hinglish. Generic on purpose (Rule 3): no product,
  * category or business is named here.
  */
-const FILLER = new Set([
+export const PHOTO_FILLER = new Set([
   "photo", "photos", "pic", "pics", "picture", "image", "img", "new", "nayi", "naya", "naye", "latest", "updated", "update",
   "change", "replace", "badlo", "badal", "badalni", "badalna", "do", "dijiye", "karo", "kar", "kardo", "bana", "banao", "set",
   "for", "of", "the", "this", "is", "a", "an", "to", "ki", "ka", "ke", "ko", "ye", "yeh", "isko", "iski", "hai", "wali", "wala",
@@ -94,7 +94,7 @@ export async function decidePhotoIntent(caption: string, products: NamedProduct[
   const longest = named.sort((a, b) => norm(b.name).length - norm(a.name).length);
   if (longest.length) {
     const rest = ` ${norm(text)} `.replace(` ${norm(longest[0].name)} `, " ");
-    const onlyFiller = rest.split(" ").filter(Boolean).every((w) => FILLER.has(w));
+    const onlyFiller = rest.split(" ").filter(Boolean).every((w) => PHOTO_FILLER.has(w));
     // (Two different products named means the other's words are left
     // over — not filler — so that caption goes to the reading below.)
     if (onlyFiller) return { kind: "replace", product: longest[0], how: "named" };

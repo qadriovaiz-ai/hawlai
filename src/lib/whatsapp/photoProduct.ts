@@ -237,6 +237,20 @@ export function photoGuide(reason: GuideReason, language: CopyLanguage, exampleP
   return `${t.lead[reason](named)}\n\n${t.add}\n${t.addExample}\n\n${t.change}\n${change}\n\n${t.channel}`;
 }
 
+/**
+ * O3 (28 Nov 2026): said when the photo is kept for the owner's next
+ * message, so they need not send it again.
+ */
+const KEPT: Record<CopyLanguage, string> = {
+  english: "I've kept this photo for 30 minutes — just reply with what it is (like the lines above), no need to send it again.",
+  hinglish: "Ye photo 30 minute tak rakhi hai — bas agle message mein bataiye ye kya hai (upar jaise), photo dobara bhejne ki zaroorat nahi.",
+  hindi: "यह फ़ोटो 30 मिनट तक रखी है — बस अगले मैसेज में बताइए यह क्या है (ऊपर जैसे), फ़ोटो दोबारा भेजने की ज़रूरत नहीं।",
+};
+
+export function keptPhotoLine(language: CopyLanguage): string {
+  return KEPT[language];
+}
+
 /** The one-line tip after an owner's FIRST product from a photo. */
 export function firstPhotoTip(language: CopyLanguage, productName: string): string {
   return GUIDE_TEXT[language].tip(changeExample(language, productName));

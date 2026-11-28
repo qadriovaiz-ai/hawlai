@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { runMasterBrainChat } from "@/lib/agents/masterBrainV2";
 import { checkAndRecordMessageUsage } from "@/lib/usage/messageLimits";
 import { createServiceClient } from "@/lib/supabase/service";
-import { readPhotoUpload, runPhotoTurn, photoUserLine } from "@/lib/chat/photoTurn";
+import { readPhotoUpload, runPhotoTurn, runWaitingPhotoTurn, photoUserLine } from "@/lib/chat/photoTurn";
 
 // Vercel's default serverless timeout (as low as 10s on some plans)
 // is nowhere near enough for slow tool calls in Master Chat's
@@ -68,6 +68,26 @@ export async function POST(request: Request) {
   }
 
   try {
+    // O3 (28 Nov 2026): a photo the owner sent earlier in THIS
+    // conversation, still waiting for its words. Only a message that
+    // plainly speaks of it is taken for it; anything else is an ordinary
+    // turn, below.
+    if (activeConversationId) {
+      const forPhoto = await runWaitingPhotoTurn(createServiceClient(), dealershipId, activeConversationId, message).catch((err: any) => {
+        console.error(`[master-brain] waiting photo check failed — dealership ${dealershipId}:`, err?.message ?? err);
+        return null;
+      });
+      if (forPhoto) {
+        const { data: saved } = await supabase
+          .from("chat_messages")
+          .insert({ conversation_id: activeConversationId, role: "assistant", content: forPhoto.reply, tools_used: [], artifacts: forPhoto.artifacts })
+          .select("id")
+          .single();
+        await supabase.from("chat_conversations").update({ updated_at: new Date().toISOString() }).eq("id", activeConversationId);
+        return NextResponse.json({ reply: forPhoto.reply, artifacts: forPhoto.artifacts, toolsUsed: [], conversationId: activeConversationId, messageId: saved?.id ?? null });
+      }
+    }
+
     // activeConversationId travels so the turn can read its own
     // earlier output back — see recallSection in masterBrainV2.
     const result = await runMasterBrainChat(
@@ -140,7 +160,7 @@ async function photoMessage(supabase: any, dealershipId: string, photo: unknown,
     // The service client, as WhatsApp's photo step and the Products tab's
     // uploader use: the business was established above from the signed-in
     // user's own profile, and every write below is scoped to it.
-    const { reply, artifacts } = await runPhotoTurn(createServiceClient(), dealershipId, { bytes: upload.bytes, mimeType: upload.mimeType }, caption);
+    const { reply, artifacts } = await runPhotoTurn(createServiceClient(), dealershipId, { bytes: upload.bytes, mimeType: upload.mimeType }, caption, { conversationId: activeConversationId });
 
     let savedMessageId: string | null = null;
     if (activeConversationId) {

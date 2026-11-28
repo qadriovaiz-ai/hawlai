@@ -14,7 +14,7 @@
 // Handled BEFORE the model, like WhatsApp: a photo is not a sentence for
 // Master Chat, and nothing here calls it.
 
-import { handleProductPhoto, type PhotoCard } from "@/lib/catalog/productPhotoTurn";
+import { handleProductPhoto, answerWaitingPhoto, keepWaitingPhoto, type PhotoCard } from "@/lib/catalog/productPhotoTurn";
 
 /** The same limits as the Products tab's own uploader. */
 export const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
@@ -78,9 +78,10 @@ export async function runPhotoTurn(
   dealershipId: string,
   upload: { bytes: Buffer; mimeType: string },
   caption: string,
-  overrides: { read?: (caption: string) => Promise<any | null>; store?: (bytes: Buffer, mimeType: string) => Promise<string> } = {}
+  overrides: { read?: (caption: string) => Promise<any | null>; store?: (bytes: Buffer, mimeType: string) => Promise<string>; conversationId?: string | null } = {}
 ): Promise<{ reply: string; artifacts: ReturnType<typeof photoCardArtifact>[] }> {
   const artifacts: ReturnType<typeof photoCardArtifact>[] = [];
+  const { conversationId, ...rest } = overrides;
   const reply = await handleProductPhoto(
     {
       supabase: service,
@@ -89,9 +90,37 @@ export async function runPhotoTurn(
       download: async () => upload,
       isFirstPhoto: () => firstPhotoInChat(service, dealershipId),
       onCard: (card) => artifacts.push(photoCardArtifact(card)),
-      ...overrides,
+      // O3: kept for this conversation's next message.
+      ...(conversationId ? { keep: (imageUrl: string) => keepWaitingPhoto(service, dealershipId, "web", conversationId, imageUrl) } : {}),
+      ...rest,
     },
     caption
   );
   return { reply, artifacts };
+}
+
+/**
+ * O3: the owner's next message in a conversation where a photo of theirs
+ * is waiting. The reply (and any card) when the message was about the
+ * photo; null otherwise — then it goes to Master Chat as usual.
+ */
+export async function runWaitingPhotoTurn(
+  service: any,
+  dealershipId: string,
+  conversationId: string,
+  text: string
+): Promise<{ reply: string; artifacts: ReturnType<typeof photoCardArtifact>[] } | null> {
+  const artifacts: ReturnType<typeof photoCardArtifact>[] = [];
+  const reply = await answerWaitingPhoto(
+    {
+      supabase: service,
+      dealershipId,
+      channel: "web",
+      channelRef: conversationId,
+      isFirstPhoto: () => firstPhotoInChat(service, dealershipId),
+      onCard: (card) => artifacts.push(photoCardArtifact(card)),
+    },
+    text
+  );
+  return reply ? { reply, artifacts } : null;
 }
