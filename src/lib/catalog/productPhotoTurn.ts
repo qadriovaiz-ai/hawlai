@@ -133,7 +133,7 @@ async function decideProductPhoto(
     const intent = await decidePhotoIntent(
       where.ok ? where.rest : photo.caption,
       catalog.map((p: any) => ({ id: String(p.id), name: String(p.name ?? "") })),
-      deps.readIntent ?? ((c: string) => readPhotoIntent(c, { supabase: deps.supabase, dealershipId: deps.dealershipId }))
+      deps.readIntent ?? ((c: string, names: string[]) => readPhotoIntent(c, names, { supabase: deps.supabase, dealershipId: deps.dealershipId }))
     );
     if (intent.kind === "replace") return finish(await photoChangeCard(intent.product.name, intent.how === "named" ? "exact" : "fuzzy"));
     if (intent.kind === "which") return finish(photoGuide("which_product", ctx.language, ctx.exampleProduct, null, intent.suggestions));

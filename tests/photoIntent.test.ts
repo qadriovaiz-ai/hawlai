@@ -12,7 +12,7 @@ vi.mock("@/lib/publish/create", () => ({
   },
 }));
 
-import { decidePhotoIntent, productsNamedIn, productsMatching, closestNames, norm } from "@/lib/catalog/photoIntent";
+import { decidePhotoIntent, productsNamedIn, productsMatching, closestNames, norm, ownWords } from "@/lib/catalog/photoIntent";
 import { handleProductPhoto } from "@/lib/catalog/productPhotoTurn";
 import { photoGuide } from "@/lib/whatsapp/photoProduct";
 
@@ -154,11 +154,14 @@ describe("4. IN THE SHARED CORE — both channels at once", () => {
     expect(created[0].resolutionDetail.matchType).toBe("fuzzy");
   });
 
-  it("NOT CLEAR: NOTHING CHANGES, and the reply offers the closest products as lines to send", async () => {
-    const reply = await handleProductPhoto(deps(says({ intent: "unclear", product: null })), "rose wali");
+  it("NOT CLEAR: NOTHING CHANGES, and the reply offers the products it could be as lines to send", async () => {
+    // "candle" is in two products' names (and no product is called just
+    // "Candle" here): asked, not guessed.
+    const twoCandles = [{ id: "a", name: "Lavender candle" }, { id: "b", name: "Candle stand" }];
+    const reply = await handleProductPhoto({ ...deps(says({ intent: "unclear", product: null })), supabase: db(twoCandles) }, "candle wali photo");
     expect(created).toEqual([]);
-    expect(reply).toBe(photoGuide("which_product", "hinglish", null, null, ["Rose soap"]));
-    expect(reply).toMatch(/\nphoto: Rose soap\n/);
+    expect(reply).toBe(photoGuide("which_product", "hinglish", null, null, ["Lavender candle", "Candle stand"]));
+    expect(reply).toMatch(/\nphoto: Lavender candle\nphoto: Candle stand\n/);
   });
 
   it("'INSTAGRAM ONLY' IS NOT READ AS PART OF A NAME", async () => {
@@ -169,6 +172,71 @@ describe("4. IN THE SHARED CORE — both channels at once", () => {
   it("A SHOP WITH NO PRODUCTS YET NEVER CALLS THE MODEL", async () => {
     const d = { ...deps(never), supabase: db([]) };
     await handleProductPhoto(d, "nayi photo");
+    expect(reads).toEqual([]);
+  });
+});
+
+// THE FOUNDER'S TEST, 28 Nov 2026: a photo with no caption, then "Yeh
+// mamra badam ki photo h" for the product "Mamra Badam from Kashmir". The
+// model — never shown the shop's products — said "add", and the reply was
+// "I couldn't find a price". Part of a name now finds the product.
+describe("5. PART OF A PRODUCT'S NAME", () => {
+  const SHOP = [{ id: "m1", name: "Mamra Badam from Kashmir" }, { id: "m2", name: "Kashmiri Walnut" }, { id: "m3", name: "Badam Oil" }];
+
+  it("'Yeh mamra badam ki photo h' IS THE MAMRA BADAM — by code, no model call", async () => {
+    expect(await decidePhotoIntent("Yeh mamra badam ki photo h", SHOP, never)).toEqual({ kind: "replace", product: { id: "m1", name: "Mamra Badam from Kashmir" }, how: "read" });
+    expect(reads).toEqual([]);
+  });
+
+  it("WORDS IN TWO PRODUCTS' NAMES: ASKED, offering both", async () => {
+    expect(await decidePhotoIntent("badam ki photo", SHOP, never)).toEqual({ kind: "which", suggestions: ["Mamra Badam from Kashmir", "Badam Oil"] });
+  });
+
+  it("A WORD IN NO PRODUCT'S NAME: THE READING DECIDES — 'Rose candle' is not the shop's 'Candle'", async () => {
+    await decidePhotoIntent("Rose candle", P, says({ intent: "add", product: null }));
+    expect(reads).toEqual(["Rose candle"]);
+  });
+
+  it("THE MODEL IS SHOWN THE SHOP'S PRODUCT NAMES — never asked blind", async () => {
+    const seen: string[][] = [];
+    await decidePhotoIntent("woh wali", SHOP, async (_c, names) => (seen.push(names), null));
+    expect(seen).toEqual([["Mamra Badam from Kashmir", "Kashmiri Walnut", "Badam Oil"]]);
+  });
+
+  it("ONLY ITS OWN WORDS COUNT — filler and the short forms people type are set aside", () => {
+    expect(ownWords("Yeh mamra badam ki photo h")).toEqual(["mamra", "badam"]);
+  });
+
+  it("THE PROMPT CARRIES THE NAMES — read with comments stripped", async () => {
+    const { code } = await import("./helpers/source");
+    const src = code("src/lib/catalog/photoIntent.ts");
+    expect(src).toMatch(/The products they already sell: \$\{JSON\.stringify\(productNames\.slice\(0, 60\)/);
+    expect(code("src/lib/catalog/productPhotoTurn.ts")).toMatch(/\(c: string, names: string\[\]\) => readPhotoIntent\(c, names,/);
+  });
+});
+
+describe("6. THE FOUNDER'S EXACT SEQUENCE, END TO END", () => {
+  it("a waiting photo + 'Yeh mamra badam ki photo h' → the card for Mamra Badam from Kashmir, with the kept photo", async () => {
+    const { answerWaitingPhoto } = await import("@/lib/catalog/productPhotoTurn");
+    const SHOP = [{ id: "m1", name: "Mamra Badam from Kashmir" }, { id: "m3", name: "Badam Oil" }];
+    const supabase = {
+      from: (table: string) => {
+        const api: any = {
+          select: () => api, eq: () => api, is: () => api, gt: () => api, order: () => api, ilike: () => api,
+          limit: async () => ({ data: table === "pending_product_photos" ? [{ id: "w1", image_url: "https://cdn.example/kept.jpg" }] : [], error: null }),
+          maybeSingle: async () => ({ data: null, error: null }),
+          update: () => api,
+          then: (res: any) => res({ data: table === "products" ? SHOP : [], error: null }),
+        };
+        return api;
+      },
+    };
+    const reply = await answerWaitingPhoto(
+      { supabase, dealershipId: "d1", channel: "whatsapp", channelRef: "91", isFirstPhoto: async () => false, read: async () => null, readIntent: never },
+      "Yeh mamra badam ki photo h"
+    );
+    expect(created).toEqual([expect.objectContaining({ targetRef: "m1", requestedChanges: { image: "https://cdn.example/kept.jpg" } })]);
+    expect(reply).toMatch(/"Mamra Badam from Kashmir" — Main photo/);
     expect(reads).toEqual([]);
   });
 });

@@ -45,6 +45,13 @@ export function productsNamedIn(caption: string, products: NamedProduct[]): Name
   });
 }
 
+/** The caption's own words — filler and "photo" words aside — that could name a product. */
+export function ownWords(caption: string): string[] {
+  return norm(caption)
+    .split(" ")
+    .filter((w) => w && !PHOTO_FILLER.has(w));
+}
+
 /** Products the owner's words point at: the exact name, else every name containing those words, or contained in them. */
 export function productsMatching(words: string, products: NamedProduct[]): NamedProduct[] {
   const w = norm(words);
@@ -77,9 +84,11 @@ export const PHOTO_FILLER = new Set([
   "change", "replace", "badlo", "badal", "badalni", "badalna", "do", "dijiye", "karo", "kar", "kardo", "bana", "banao", "set",
   "for", "of", "the", "this", "is", "a", "an", "to", "ki", "ka", "ke", "ko", "ye", "yeh", "isko", "iski", "hai", "wali", "wala",
   "main", "cover", "please", "pls", "plz",
+  // The short forms people type: "ki photo h" (the founder, 28 Nov 2026).
+  "h", "he", "hain", "hy", "hu", "isme", "iska", "yahi", "wo", "woh", "uski", "uska",
 ]);
 
-export type ReadIntent =(caption: string) => Promise<{ intent: "add" | "replace" | "unclear"; product: string | null } | null>;
+export type ReadIntent = (caption: string, productNames: string[]) => Promise<{ intent: "add" | "replace" | "unclear"; product: string | null } | null>;
 
 /** The decision. `read` is the model call, made only when code can't tell. */
 export async function decidePhotoIntent(caption: string, products: NamedProduct[], read: ReadIntent): Promise<PhotoIntent> {
@@ -103,8 +112,25 @@ export async function decidePhotoIntent(caption: string, products: NamedProduct[
   // 2. A number: a new product, by W1's rules.
   if (/\d/.test(text)) return { kind: "add" };
 
-  // 3. Read it — then CODE finds the product.
-  const reading = await read(text);
+  // 2b. PART OF A NAME — the founder's test, 28 Nov 2026: "Yeh mamra badam
+  // ki photo h" for the product "Mamra Badam from Kashmir". Step 1 wants
+  // the WHOLE name, so it missed; the model, which was never shown the
+  // shop's products, guessed "a new product". Every word the owner wrote
+  // (filler aside) found inside ONE product's name is that product — as a
+  // card, which they confirm. Two products: asked. None: read below.
+  const own = ownWords(text);
+  if (own.length) {
+    const containing = products.filter((p) => {
+      const words = new Set(norm(p.name).split(" "));
+      return own.every((w) => words.has(w));
+    });
+    if (containing.length === 1) return { kind: "replace", product: containing[0], how: "read" };
+    if (containing.length > 1) return { kind: "which", suggestions: containing.slice(0, 3).map((p) => p.name) };
+  }
+
+  // 3. Read it — then CODE finds the product. The model is shown the shop's
+  // product names, so "is this one they already sell?" is not a blind guess.
+  const reading = await read(text, products.map((p) => p.name));
   if (!reading) return { kind: "which", suggestions: closestNames(text, products) };
   if (reading.intent === "add") return { kind: "add" };
   if (reading.intent === "replace" && reading.product) {
@@ -116,7 +142,7 @@ export async function decidePhotoIntent(caption: string, products: NamedProduct[
 }
 
 /** The model call: intent and the owner's own words for the product. Never throws; null when it can't be read. */
-export async function readPhotoIntent(caption: string, logContext: { supabase: any; dealershipId: string }): Promise<{ intent: "add" | "replace" | "unclear"; product: string | null } | null> {
+export async function readPhotoIntent(caption: string, productNames: string[], logContext: { supabase: any; dealershipId: string }): Promise<{ intent: "add" | "replace" | "unclear"; product: string | null } | null> {
   const r = await callClaude(
     {
       model: modelForTask("product_photo_intent"),
@@ -125,6 +151,8 @@ export async function readPhotoIntent(caption: string, logContext: { supabase: a
         {
           role: "user",
           content: `A shop owner sent a photo to their own shop assistant with this caption: ${JSON.stringify(caption.slice(0, 300))}
+The products they already sell: ${JSON.stringify(productNames.slice(0, 60).map((n) => n.slice(0, 80)))}
+If the caption refers to one of those — even by part of its name — it is "replace".
 Is it a NEW product to add ("add"), a new photo for a product they already sell ("replace"), or impossible to tell ("unclear")? If "replace", give the product exactly as the caption names it — copy their words, never invent or correct a name; otherwise null.
 Return JSON only: {"intent":"replace","product":"<the product, in the caption's own words>"}`,
         },
