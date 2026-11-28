@@ -140,7 +140,9 @@ describe("4. THE WEBHOOK — read with comments stripped", () => {
     expect(fn).toMatch(/if \(!dealership\) \{[\s\S]*?return;\s*\}/);
     // E3 (28 Nov 2026): the reply is now a product added OR a photo
     // replaced — both still only after the owner and plan checks.
-    expect(fn).toMatch(/if \(!hasFeature\(limits, "whatsappAutomation"\)\) \{[\s\S]*?return;\s*\}\s*const replaceName = photoReplaceName\(photo\.caption\);\s*const reply = replaceName\s*\? await replacePhotoFromWhatsApp\([\s\S]*: await addProductFromPhoto\(/);
+    // D1 (28 Nov 2026): the add-or-replace decision moved to the shared
+    // core (lib/catalog/productPhotoTurn) — still only after these checks.
+    expect(fn).toMatch(/if \(!hasFeature\(limits, "whatsappAutomation"\)\) \{[\s\S]*?return;\s*\}\s*const reply = await handleProductPhoto\(\s*\{[\s\S]*?channel: "whatsapp",/);
   });
 
   it("THE PHOTO GOES WHERE THE PRODUCTS TAB PUTS ITS PHOTOS", () => {

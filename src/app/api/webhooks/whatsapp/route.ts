@@ -5,7 +5,7 @@ import { runMasterBrainChat } from "@/lib/agents/masterBrainV2";
 import { checkAndRecordMessageUsage } from "@/lib/usage/messageLimits";
 import { getDealershipPlanLimits, hasFeature } from "@/lib/plans";
 import { applyApprovalDecision } from "@/lib/approvals/decide";
-import { describeApproval, cardsForWhatsApp, approvalCode } from "@/lib/whatsapp/approvalReply";
+import { describeApproval, cardsForWhatsApp } from "@/lib/whatsapp/approvalReply";
 import { parseDecision, resolvePending, cannotTell, type Pending } from "@/lib/whatsapp/pendingReply";
 import { pendingSuggestionRows, applySuggestionDecision } from "@/lib/whatsapp/suggestionReply";
 import { pendingSuggestions } from "@/lib/onboarding/suggestions";
@@ -13,10 +13,8 @@ import { verifyWhatsAppSender, describeWhatsAppRejection, whatsappChallenge } fr
 import { recordDeliveryStandalone } from "@/lib/webhooks/deliveryLog";
 import { readButtonTaps, handlePaymentTap } from "@/lib/whatsapp/paymentButton";
 import { rememberInWhatsAppChat } from "@/lib/whatsapp/sessionHistory";
-import { readPhotoMessages, addProductFromPhoto, readCaption, storeProductPhoto, photoReplaceName, replacePhotoFromWhatsApp, type PhotoMessage } from "@/lib/whatsapp/photoProduct";
-import { createPublishAction } from "@/lib/publish/create";
-import { normaliseLanguage } from "@/lib/content/language";
-import { createHawlaiShopPlatform } from "@/lib/publish/platforms/hawlaiShop";
+import { readPhotoMessages, type PhotoMessage } from "@/lib/whatsapp/photoProduct";
+import { handleProductPhoto } from "@/lib/catalog/productPhotoTurn";
 import { downloadWhatsAppMedia } from "@/lib/whatsapp/metaClient";
 import { NextResponse } from "next/server";
 
@@ -319,26 +317,15 @@ async function handleOneTap(phone: string, payload: string, supabase: ReturnType
  * else's photo is ignored, not answered.
  */
 /**
- * What O1's guide needs: the owner's language, one of their own product
- * names for the example, and whether they have ever added a product from
- * a photo (the WhatsApp chat's own memory records every photo reply). Any
- * read that fails gives the plain default — never a thrown photo.
+ * Whether this owner has ever added a product from a photo on WhatsApp
+ * (O1's one-time tip). The WhatsApp chat's own memory records every photo
+ * reply. A failed read means "not first" — no tip, never an error.
  */
-async function photoGuideContext(supabase: ReturnType<typeof createServiceClient>, dealershipId: string, phone: string) {
-  const [brand, product] = await Promise.all([
-    supabase.from("brand_profiles").select("preferred_language").eq("dealership_id", dealershipId).maybeSingle(),
-    supabase.from("products").select("name").eq("dealership_id", dealershipId).order("updated_at", { ascending: false }).limit(1),
-  ]);
-  return {
-    language: normaliseLanguage(brand.data?.preferred_language),
-    exampleProduct: (product.data as any)?.[0]?.name ?? null,
-    isFirstPhoto: async () => {
-      const { data, error } = await supabase.from("whatsapp_chat_sessions").select("history").eq("phone_number", phone).maybeSingle();
-      if (error) return false;
-      const history: any[] = Array.isArray((data as any)?.history) ? (data as any).history : [];
-      return !history.some((t) => t?.role === "assistant" && String(t?.content ?? "").startsWith("Added to your products:"));
-    },
-  };
+async function firstPhotoOnWhatsApp(supabase: ReturnType<typeof createServiceClient>, phone: string): Promise<boolean> {
+  const { data, error } = await supabase.from("whatsapp_chat_sessions").select("history").eq("phone_number", phone).maybeSingle();
+  if (error) return false;
+  const history: any[] = Array.isArray((data as any)?.history) ? (data as any).history : [];
+  return !history.some((t) => t?.role === "assistant" && String(t?.content ?? "").startsWith("Added to your products:"));
 }
 
 async function handleOnePhoto(photo: PhotoMessage, supabase: ReturnType<typeof createServiceClient>): Promise<void> {
@@ -358,52 +345,19 @@ async function handleOnePhoto(photo: PhotoMessage, supabase: ReturnType<typeof c
       await sendWhatsAppText(photo.phone, "Adding products from WhatsApp isn't included in your current plan — add it on the Products tab, or upgrade from the Hawlai dashboard.");
       return;
     }
-    // E3 (28 Nov 2026): "photo: <exact product name>" replaces that
-    // product's main photo — through the publish pipeline, so it is an
-    // approval card like every other product edit. Any other caption adds
-    // a product, as W1 always did.
-    const replaceName = photoReplaceName(photo.caption);
-    const reply = replaceName
-      ? await replacePhotoFromWhatsApp(
-          {
-            supabase,
-            dealershipId: dealership.id,
-            download: downloadWhatsAppMedia,
-            store: (bytes, mimeType) => storeProductPhoto(supabase, dealership.id, bytes, mimeType),
-            requestChange: async (product, imageUrl) => {
-              const created = await createPublishAction(supabase, createHawlaiShopPlatform({ supabase }), {
-                dealershipId: dealership.id,
-                platform: "hawlai_shop",
-                actionKey: "update_product_image",
-                targetRef: product.id,
-                targetLabel: product.name,
-                requestedChanges: { image: imageUrl },
-                requestedBy: null,
-                resolutionPath: "exact",
-                resolutionDetail: { query: replaceName, candidateCount: 1, matchType: "exact" },
-              });
-              if (!created.ok) return { ok: false, reason: created.reason };
-              if (!created.approvalId) return { ok: false, reason: "no approval card was made" };
-              return { ok: true, approvalId: created.approvalId, summary: created.preview.summary };
-            },
-            codeFor: approvalCode,
-          },
-          photo,
-          replaceName
-        )
-      : await addProductFromPhoto(
-          {
-            supabase,
-            dealershipId: dealership.id,
-            download: downloadWhatsAppMedia,
-            store: (bytes, mimeType) => storeProductPhoto(supabase, dealership.id, bytes, mimeType),
-            read: (caption) => readCaption(caption, { supabase, dealershipId: dealership.id }),
-            // O1 (28 Nov 2026): the guide in the owner's language, with one
-            // of their own products as the example, and a one-time tip.
-            ...(await photoGuideContext(supabase, dealership.id, photo.phone)),
-          },
-          photo
-        );
+    // D1 (28 Nov 2026): the decision — add a product, or a card to
+    // replace a product's photo (E3) — lives in one place, shared with the
+    // dashboard chat. Only where the photo comes from is WhatsApp's.
+    const reply = await handleProductPhoto(
+      {
+        supabase,
+        dealershipId: dealership.id,
+        channel: "whatsapp",
+        download: () => downloadWhatsAppMedia(photo.mediaId),
+        isFirstPhoto: () => firstPhotoOnWhatsApp(supabase, photo.phone),
+      },
+      photo.caption
+    );
     await sendWhatsAppText(photo.phone, reply);
     // Remembered like every exchange handled outside the chat (the DD23
     // fix, 28 Nov 2026): the chat must know this product was just added.

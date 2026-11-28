@@ -2,6 +2,8 @@ import { createClient } from "@/lib/supabase/server";
 import { NextResponse } from "next/server";
 import { runMasterBrainChat } from "@/lib/agents/masterBrainV2";
 import { checkAndRecordMessageUsage } from "@/lib/usage/messageLimits";
+import { createServiceClient } from "@/lib/supabase/service";
+import { readPhotoUpload, runPhotoTurn, photoUserLine } from "@/lib/chat/photoTurn";
 
 // Vercel's default serverless timeout (as low as 10s on some plans)
 // is nowhere near enough for slow tool calls in Master Chat's
@@ -25,6 +27,15 @@ export async function POST(request: Request) {
 
   const body = await request.json();
   const { message, history, conversationId } = body;
+
+  // A PHOTO (D2 of docs/PLAN-PHOTO-PRODUCTS.md, 28 Nov 2026): add a
+  // product, or a card to change one's photo — the same rules as WhatsApp,
+  // for anyone on the business's team (the founder's decision D). Handled
+  // before Master Chat, which never sees it; the caption may be empty.
+  if (body.photo !== undefined && body.photo !== null) {
+    return photoMessage(supabase, dealershipId, body.photo, typeof message === "string" ? message : "", conversationId);
+  }
+
   if (!message || message.trim().length < 1) {
     return NextResponse.json({ error: "Please type something" }, { status: 400 });
   }
@@ -95,5 +106,55 @@ export async function POST(request: Request) {
     // handled Anthropic-API-failure path in masterBrainV2.ts, so the
     // person sees one consistent, non-leaky failure message either way.
     return NextResponse.json({ error: "Sorry, something went wrong on my end — try again in a moment." }, { status: 500 });
+  }
+}
+
+/** A photo from the chat box: one message in, one answer out, both kept in the conversation. */
+async function photoMessage(supabase: any, dealershipId: string, photo: unknown, caption: string, conversationId: string | null | undefined) {
+  const upload = readPhotoUpload(photo);
+  if (!upload.ok) return NextResponse.json({ error: upload.error }, { status: 400 });
+
+  // Counted like any chat message — a photo is one.
+  const limitCheck = await checkAndRecordMessageUsage(dealershipId);
+  if (!limitCheck.allowed) {
+    return NextResponse.json(
+      { error: `You've hit today's message limit (${limitCheck.messagesPerDay}/day) for your plan. Upgrade for more, or try again tomorrow.`, limitReached: true },
+      { status: 429 }
+    );
+  }
+
+  let activeConversationId = conversationId ?? null;
+  if (!activeConversationId) {
+    const { data: newConvo } = await supabase
+      .from("chat_conversations")
+      .insert({ dealership_id: dealershipId, title: caption.trim().slice(0, 60) || "Product photo" })
+      .select("id")
+      .single();
+    activeConversationId = newConvo?.id ?? null;
+  }
+  if (activeConversationId) {
+    await supabase.from("chat_messages").insert({ conversation_id: activeConversationId, role: "user", content: photoUserLine(caption) });
+  }
+
+  try {
+    // The service client, as WhatsApp's photo step and the Products tab's
+    // uploader use: the business was established above from the signed-in
+    // user's own profile, and every write below is scoped to it.
+    const { reply, artifacts } = await runPhotoTurn(createServiceClient(), dealershipId, { bytes: upload.bytes, mimeType: upload.mimeType }, caption);
+
+    let savedMessageId: string | null = null;
+    if (activeConversationId) {
+      const { data: saved } = await supabase
+        .from("chat_messages")
+        .insert({ conversation_id: activeConversationId, role: "assistant", content: reply, tools_used: [], artifacts })
+        .select("id")
+        .single();
+      savedMessageId = saved?.id ?? null;
+      await supabase.from("chat_conversations").update({ updated_at: new Date().toISOString() }).eq("id", activeConversationId);
+    }
+    return NextResponse.json({ reply, artifacts, toolsUsed: [], conversationId: activeConversationId, messageId: savedMessageId, userLine: photoUserLine(caption) });
+  } catch (err: any) {
+    console.error(`[master-brain] photo failed — dealership ${dealershipId}, conversation ${activeConversationId ?? "new"}:`, err);
+    return NextResponse.json({ error: "Something went wrong with that photo — nothing was changed. Try again in a moment." }, { status: 500 });
   }
 }

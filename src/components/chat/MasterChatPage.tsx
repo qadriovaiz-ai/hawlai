@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Brain, Loader2, Send, User, Sparkles, ExternalLink, Globe, Box, PenTool, X, FileText, CheckCircle2, BarChart3, Link2, ThumbsUp, ThumbsDown, Copy, Check, Pencil, TrendingUp, TrendingDown, Minus, AlertTriangle } from "lucide-react";
+import { Brain, Loader2, Send, Paperclip, User, Sparkles, ExternalLink, Globe, Box, PenTool, X, FileText, CheckCircle2, BarChart3, Link2, ThumbsUp, ThumbsDown, Copy, Check, Pencil, TrendingUp, TrendingDown, Minus, AlertTriangle } from "lucide-react";
 import { cn, titleCaseFromSnake } from "@/lib/utils";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -11,6 +11,7 @@ import type { PublishAction } from "@/lib/chat/publishActions";
 import { isSimpleConfirmation } from "@/lib/chat/cardLayout";
 import { publicPostConfirm } from "@/lib/chat/postConfirm";
 import { imageSourceLabel, type ImageSource, type OwnImage } from "@/lib/chat/postImages";
+import { shrinkPhoto } from "@/lib/chat/shrinkPhoto";
 
 const EXAMPLES = [
   "Build my brand kit — logo colors, tagline, brand story",
@@ -109,6 +110,8 @@ interface ChatMessage {
   id?: string | null;
   role: "user" | "assistant";
   content: string;
+  /** A photo the owner sent with this message (D2), shown as a thumbnail. */
+  photoPreview?: string;
   toolsUsed?: string[];
   artifacts?: Artifact[];
   feedback?: "up" | "down" | null;
@@ -154,6 +157,55 @@ export default function MasterChatPage({
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const router = useRouter();
+  // D2 (28 Nov 2026): a product photo attached to the next message.
+  const [photo, setPhoto] = useState<string | null>(null);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+
+  async function attachPhoto(file: File) {
+    setPhotoError(null);
+    const shrunk = await shrinkPhoto(file);
+    if (!shrunk.ok) {
+      setPhotoError(shrunk.error);
+      return;
+    }
+    setPhoto(shrunk.dataUrl);
+  }
+
+  async function sendPhoto() {
+    if (!photo || loading) return;
+    const caption = message.trim();
+    const sent = photo;
+    setThread((prev) => [...prev, { role: "user", content: caption, photoPreview: sent }]);
+    setMessage("");
+    setPhoto(null);
+    setLoading(true);
+    try {
+      const res = await fetch("/api/master-brain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ message: caption, photo: sent, conversationId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error ?? "Something went wrong");
+      // What the conversation recorded for the photo, so the chat's next
+      // turn knows one was sent (the server saved the same line).
+      setThread((prev) => {
+        const next = [...prev];
+        const mine = next.length - 1;
+        if (mine >= 0 && next[mine].photoPreview === sent) next[mine] = { ...next[mine], content: data.userLine ?? caption };
+        return [...next, { id: data.messageId, role: "assistant", content: data.reply, toolsUsed: [], artifacts: data.artifacts, feedback: null }];
+      });
+      if (!conversationId && data.conversationId) {
+        setConversationId(data.conversationId);
+        router.replace(`/chat/${data.conversationId}`, { scroll: false });
+      }
+    } catch (err: any) {
+      setThread((prev) => [...prev, { role: "assistant", content: err.message ?? "Something went wrong. Try again." }]);
+    } finally {
+      setLoading(false);
+    }
+  }
 
   useEffect(() => {
     scrollRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -294,6 +346,11 @@ export default function MasterChatPage({
                   )}
                 </div>
               )}
+              {msg.photoPreview && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={msg.photoPreview} alt="Product photo you sent" className="w-40 rounded-xl border border-slate-200" />
+              )}
+              {(msg.content || !msg.photoPreview) && (
               <div
                 className={cn(
                   "rounded-2xl px-4 py-2.5 text-sm leading-relaxed",
@@ -339,6 +396,7 @@ export default function MasterChatPage({
                   <span className="whitespace-pre-wrap">{msg.content}</span>
                 )}
               </div>
+              )}
               {msg.role === "assistant" && msg.id && (
                 <div className="flex items-center gap-1.5 mt-1 pl-1">
                   <button
@@ -380,7 +438,41 @@ export default function MasterChatPage({
       </div>
 
       <div className="pt-3 pb-4 border-t border-slate-200 shrink-0">
+        {(photo || photoError) && (
+          <div className="mb-2 flex items-center gap-2 px-1">
+            {photo && (
+              <>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={photo} alt="Attached product photo" className="w-12 h-12 rounded-lg object-cover border border-slate-200" />
+                <p className="text-xs text-slate-500 flex-1">Add the name and price to add a product, or <span className="font-medium">photo: product name</span> to change its photo.</p>
+                <button onClick={() => setPhoto(null)} aria-label="Remove the photo" className="text-slate-400 hover:text-slate-700"><X className="w-4 h-4" /></button>
+              </>
+            )}
+            {photoError && <p role="alert" className="text-xs text-red-400">{photoError}</p>}
+          </div>
+        )}
         <div className="flex items-end gap-2 bg-slate-50 border border-slate-200 rounded-xl p-1.5 focus-within:ring-2 focus-within:ring-brand-500/30 focus-within:border-brand-400 transition-all">
+          <input
+            ref={photoInputRef}
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) attachPhoto(file);
+              e.target.value = "";
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => photoInputRef.current?.click()}
+            disabled={loading}
+            aria-label="Attach a product photo"
+            title="Attach a product photo"
+            className="w-9 h-9 shrink-0 flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-lg disabled:opacity-40"
+          >
+            <Paperclip className="w-4 h-4" />
+          </button>
           <textarea
             ref={textareaRef}
             value={message}
@@ -388,7 +480,7 @@ export default function MasterChatPage({
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault();
-                if (!loading) handleSend();
+                if (!loading) (photo ? sendPhoto() : handleSend());
               }
             }}
             placeholder="Ask me to build, write, research, or plan anything..."
@@ -398,8 +490,8 @@ export default function MasterChatPage({
             className="flex-1 px-3 py-2 text-sm bg-transparent focus:outline-none disabled:opacity-50 resize-none max-h-40 overflow-y-auto"
           />
           <button
-            onClick={() => handleSend()}
-            disabled={loading || message.trim().length < 1}
+            onClick={() => (photo ? sendPhoto() : handleSend())}
+            disabled={loading || (!photo && message.trim().length < 1)}
             className="w-9 h-9 shrink-0 flex items-center justify-center bg-gradient-to-b from-brand-600 to-brand-700 text-white rounded-lg disabled:opacity-40"
           >
             {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}

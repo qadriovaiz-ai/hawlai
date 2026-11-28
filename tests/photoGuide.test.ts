@@ -118,11 +118,14 @@ describe("2. THE ADD STEP USES IT", () => {
 describe("3. THE WEBHOOK GIVES IT WHAT IT NEEDS — read with comments stripped", () => {
   const src = code("src/app/api/webhooks/whatsapp/route.ts");
 
+  // D1 (28 Nov 2026): language and example product are read once, in the
+  // shared core, for both channels; "first photo" stays per channel.
   it("THE OWNER'S LANGUAGE, ONE OF THEIR PRODUCTS, AND WHETHER A PHOTO EVER ADDED ONE", () => {
-    const ctx = src.slice(src.indexOf("async function photoGuideContext("), src.indexOf("async function handleOnePhoto("));
-    expect(ctx).toMatch(/language: normaliseLanguage\(brand\.data\?\.preferred_language\),/);
-    expect(ctx).toMatch(/exampleProduct: \(product\.data as any\)\?\.\[0\]\?\.name \?\? null,/);
-    expect(ctx).toMatch(/return !history\.some\(\(t\) => t\?\.role === "assistant" && String\(t\?\.content \?\? ""\)\.startsWith\("Added to your products:"\)\);/);
-    expect(src).toMatch(/\.\.\.\(await photoGuideContext\(supabase, dealership\.id, photo\.phone\)\),/);
+    const core = code("src/lib/catalog/productPhotoTurn.ts");
+    expect(core).toMatch(/return \{ language: normaliseLanguage\(brand\?\.data\?\.preferred_language\), exampleProduct: \(product\?\.data as any\)\?\.\[0\]\?\.name \?\? null \};/);
+    expect(core).toMatch(/language: ctx\.language,\s*exampleProduct: ctx\.exampleProduct,\s*isFirstPhoto: deps\.isFirstPhoto,/);
+    const first = src.slice(src.indexOf("async function firstPhotoOnWhatsApp("), src.indexOf("async function handleOnePhoto("));
+    expect(first).toMatch(/return !history\.some\(\(t\) => t\?\.role === "assistant" && String\(t\?\.content \?\? ""\)\.startsWith\("Added to your products:"\)\);/);
+    expect(src).toMatch(/isFirstPhoto: \(\) => firstPhotoOnWhatsApp\(supabase, photo\.phone\),/);
   });
 });

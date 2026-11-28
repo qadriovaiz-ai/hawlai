@@ -262,6 +262,10 @@ export async function replacePhotoFromWhatsApp(
     store: (bytes: Buffer, mimeType: string) => Promise<string>;
     requestChange: PhotoChangeRequest;
     codeFor: (approvalId: string) => string;
+    /** How the card is offered; WhatsApp's "haan CODE" when not given (D1). */
+    cardText?: (code: string, summary: string) => string;
+    /** Told the card exists, so a channel with buttons can show it (D1). */
+    onCard?: (approvalId: string, summary: string) => void;
   },
   photo: PhotoMessage,
   name: string
@@ -287,6 +291,8 @@ export async function replacePhotoFromWhatsApp(
   const asked = await deps.requestChange(product, imageUrl);
   if (!asked.ok) return `The photo change couldn't be set up (${asked.reason}). Nothing was changed.`;
   const code = deps.codeFor(asked.approvalId);
+  deps.onCard?.(asked.approvalId, asked.summary);
+  if (deps.cardText) return deps.cardText(code, asked.summary);
   return `Waiting for your OK:\n• ${code}: ${asked.summary}\n\nReply "haan ${code}" to approve, or "nahi ${code}" to reject. Nothing changes until you do.`;
 }
 
