@@ -182,7 +182,19 @@ describe("the queued-task path deliberately does NOT either", () => {
     const autopilot = code("src/lib/automation/contentAutopilot.ts");
     expect(autopilot).toMatch(/from\("content_pieces"\)\s*\n?\s*\.insert/);
     expect(autopilot).not.toMatch(/from\("content_pieces"\)\s*\n?\s*\.select/);
-    expect(code("src/app/api/social/post/route.ts")).toMatch(/isPieceId\(content_piece_id\)/);
+    // REPOINTED AND TIGHTENED, 29 Nov 2026 (S2 of
+    // docs/PLAN-WHATSAPP-SOCIAL-POSTS.md): the publishing moved out of the
+    // route into lib/social/publishPost.ts, so "haan CODE" can publish
+    // through the same rules. It still reads a piece only from an id it is
+    // handed — and it is called from exactly two places, both a person's
+    // decision: the Publish button's route and an approval decision.
+    expect(code("src/lib/social/publishPost.ts")).toMatch(/if \(isPieceId\(input\.contentPieceId\)\) \{/);
+    const { execSync } = require("child_process");
+    const callers = execSync('git grep -l "publishPost(" -- src || true', { encoding: "utf8" })
+      .split("\n")
+      .filter(Boolean)
+      .filter((f: string) => f !== "src/lib/social/publishPost.ts" && /\bpublishPost\(/.test(code(f)));
+    expect(callers.sort()).toEqual(["src/app/api/social/post/route.ts", "src/lib/approvals/decide.ts"]);
   });
 
   it("content_pieces.status is NOT the thing protecting this", async () => {

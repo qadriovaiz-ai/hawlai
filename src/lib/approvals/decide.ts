@@ -477,6 +477,43 @@ export async function applyApprovalDecision(
       produced = { imageUrl: made.url, ...(made.id ? { id: String(made.id) } : {}) };
     }
 
+    if (approval?.action_type === "publish_social_post") {
+      // S2 of docs/PLAN-WHATSAPP-SOCIAL-POSTS.md, 29 Nov 2026. THIS BRANCH
+      // WAS MISSING: the row existed only to stop the dashboard card's own
+      // Publish button being replayed, so approving it anywhere else —
+      // "haan CODE" on WhatsApp, the Approvals page — marked it approved
+      // and posted nothing. The chat then told the owner to go to the
+      // dashboard.
+      //
+      // Now it publishes, through the same function as that button
+      // (lib/social/publishPost.ts): exactly the approved text, to exactly
+      // the destination on the row, read back after. An Instagram post that
+      // can't go (no picture, the account no longer linked) is refused
+      // BEFORE anything is published and NEVER sent to Facebook instead —
+      // the founder's decision D. On any refusal the approval stays
+      // pending, so the owner can fix the reason and say "haan" again.
+      const d = approval.action_details as any;
+      const destination = d?.destination === "instagram" ? "instagram" : d?.destination === "facebook" ? "facebook" : null;
+      if (!destination) {
+        return NextResponse.json({ error: "This post doesn't say whether it goes to Instagram or Facebook, so nothing was posted." }, { status: 400 });
+      }
+      const { publishPost } = await import("@/lib/social/publishPost");
+      const posted = await publishPost(service, approval.dealership_id, {
+        caption: String(d?.expect_text ?? ""),
+        imageUrl: typeof d?.image_url === "string" ? d.image_url : null,
+        destination,
+        // One destination per post: "Instagram" never also means Facebook,
+        // and "Facebook" never also means Instagram.
+        postToInstagram: false,
+        contentPieceId: d?.content_piece_id ?? null,
+        imageSource: typeof d?.image_source === "string" ? d.image_source : null,
+        expectText: d?.expect_text,
+        approvalId: String(id),
+      });
+      if (!posted.ok) return NextResponse.json({ error: posted.error }, { status: posted.status });
+      record({ posted: true, destination, postId: posted.body.post_id ?? null, verified: posted.body.verified ?? null });
+    }
+
     if (approval?.action_type === "create_discount_code") {
       const d = approval.action_details as any;
       // Checked again here: a code with the same name may have been
