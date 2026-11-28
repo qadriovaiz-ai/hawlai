@@ -79,6 +79,7 @@ export const TASK_COMPLEXITY: Record<string, TaskComplexity> = {
   comment_auto_reply: "simple", // generateAutoReply("comment", ...)
   dm_order_extract: "simple",
   dm_post_vision: "simple",
+  product_photo_intent: "simple", // src/lib/catalog/photoIntent.ts — reads a photo caption into add / replace / unclear and the owner's own words for the product; code then finds the product (O2, 28 Nov 2026)
   whatsapp_photo_product: "simple", // src/lib/whatsapp/photoProduct.ts — reads a seller's own caption into name/price/stock, each checked against the caption (W1, 28 Nov 2026) // src/lib/dm/postVision.ts — which catalog product a post photo shows; returns a name and a confidence, never customer-facing words (T3, 28 Nov 2026) // src/lib/dm/orderConversation.ts — reads order details out of a DM, writes nothing a customer sees (Seller Mode O1, 28 Nov 2026)
   // whatsappMarketingAgent.ts's WHATSAPP_TASKS — all 7 real keys,
   // uniformly "fast" today (a single flat model choice regardless of

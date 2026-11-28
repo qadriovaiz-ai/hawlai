@@ -239,6 +239,12 @@ const NOT_COPY: Record<string, string> = {
     "returns which catalog product a post photo may show, as a name it was given plus a confidence; writes no customer-facing words",
   "src/lib/dm/orderConversation.ts":
     "reads an Instagram DM into order fields for code to act on; every message the customer sees is written by code from the records",
+  // O2 of docs/PLAN-PHOTO-PRODUCTS.md, added 2026-11-28. Reads an owner's
+  // photo caption into add / replace / unclear and the owner's own words
+  // for the product; code then finds the product, and a match is only ever
+  // an approval card. Nothing it returns is shown to anyone.
+  "src/lib/catalog/photoIntent.ts":
+    "reads an owner's photo caption into an intent and their own words for the product, for code to match; writes no words of its own",
 };
 
 describe("every model caller is accounted for", () => {

@@ -11,7 +11,8 @@
 // to type on WhatsApp, buttons on the dashboard), and how "first photo
 // ever" is remembered.
 
-import { addProductFromPhoto, replacePhotoFromWhatsApp, photoReplaceName, readCaption, storeProductPhoto } from "@/lib/whatsapp/photoProduct";
+import { addProductFromPhoto, replacePhotoFromWhatsApp, photoReplaceName, readCaption, storeProductPhoto, captionSalesChannel, photoGuide } from "@/lib/whatsapp/photoProduct";
+import { decidePhotoIntent, readPhotoIntent, type ReadIntent } from "@/lib/catalog/photoIntent";
 import { approvalCode } from "@/lib/whatsapp/approvalReply";
 import { createPublishAction } from "@/lib/publish/create";
 import { createHawlaiShopPlatform } from "@/lib/publish/platforms/hawlaiShop";
@@ -32,6 +33,8 @@ export type PhotoTurnDeps = {
   onCard?: (card: PhotoCard) => void;
   /** Read the caption (a model call); defaults to the real one. Tests pass a fake. */
   read?: (caption: string) => Promise<any | null>;
+  /** O2's model call (intent + the owner's words for the product); defaults to the real one. */
+  readIntent?: ReadIntent;
   /** Store the bytes; defaults to where the Products tab keeps photos. */
   store?: (bytes: Buffer, mimeType: string) => Promise<string>;
 };
@@ -66,10 +69,11 @@ export async function handleProductPhoto(deps: PhotoTurnDeps, caption: string): 
   const download = async () => deps.download();
   const photo = { phone: "", mediaId: "", caption: caption ?? "" };
 
-  const replaceName = photoReplaceName(photo.caption);
-  if (replaceName) {
+  // A photo-change card for the product named `name` — exactly, as
+  // replacePhotoFromWhatsApp matches. `matchType` records how it was found.
+  const photoChangeCard = async (name: string, matchType: "exact" | "fuzzy") => {
     let made: { actionId: string; imageUrl: string } | null = null;
-    const reply = await replacePhotoFromWhatsApp(
+    return replacePhotoFromWhatsApp(
       {
         supabase: deps.supabase,
         dealershipId: deps.dealershipId,
@@ -85,7 +89,7 @@ export async function handleProductPhoto(deps: PhotoTurnDeps, caption: string): 
             requestedChanges: { image: imageUrl },
             requestedBy: null,
             resolutionPath: "exact",
-            resolutionDetail: { query: replaceName, candidateCount: 1, matchType: "exact" },
+            resolutionDetail: { query: photo.caption.slice(0, 200), candidateCount: 1, matchType },
           });
           if (!created.ok) return { ok: false, reason: created.reason };
           if (!created.approvalId) return { ok: false, reason: "no approval card was made" };
@@ -99,12 +103,30 @@ export async function handleProductPhoto(deps: PhotoTurnDeps, caption: string): 
         },
       },
       photo,
-      replaceName
+      name
     );
-    return reply;
-  }
+  };
+
+  // "photo: <exact name>" — said outright (E3).
+  const replaceName = photoReplaceName(photo.caption);
+  if (replaceName) return photoChangeCard(replaceName, "exact");
 
   const ctx = await photoGuideContext(deps.supabase, deps.dealershipId);
+
+  // O2: what else the caption might mean. Where-it-is-sold words are set
+  // aside first ("instagram only" is not part of any product's name).
+  const { data: catalog, error: catalogError } = await deps.supabase.from("products").select("id, name").eq("dealership_id", deps.dealershipId);
+  if (!catalogError && Array.isArray(catalog) && catalog.length) {
+    const where = captionSalesChannel(photo.caption);
+    const intent = await decidePhotoIntent(
+      where.ok ? where.rest : photo.caption,
+      catalog.map((p: any) => ({ id: String(p.id), name: String(p.name ?? "") })),
+      deps.readIntent ?? ((c: string) => readPhotoIntent(c, { supabase: deps.supabase, dealershipId: deps.dealershipId }))
+    );
+    if (intent.kind === "replace") return photoChangeCard(intent.product.name, intent.how === "named" ? "exact" : "fuzzy");
+    if (intent.kind === "which") return photoGuide("which_product", ctx.language, ctx.exampleProduct, null, intent.suggestions);
+  }
+
   return addProductFromPhoto(
     {
       supabase: deps.supabase,

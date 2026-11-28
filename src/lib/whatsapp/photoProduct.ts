@@ -153,7 +153,7 @@ export async function storeProductPhoto(service: any, dealershipId: string, byte
  * of product; the photo-change example uses THE OWNER'S OWN product name
  * when there is one, which is also the clearest example they could get.
  */
-export type GuideReason = "no_caption" | "no_name" | "no_price" | "already_exists" | "both_channels";
+export type GuideReason = "no_caption" | "no_name" | "no_price" | "already_exists" | "both_channels" | "which_product";
 
 const GUIDE_TEXT: Record<CopyLanguage, {
   lead: Record<GuideReason, (name: string | null) => string>;
@@ -162,6 +162,8 @@ const GUIDE_TEXT: Record<CopyLanguage, {
   change: string;
   channel: string;
   tip: (example: string) => string;
+  /** O2: the products it might be, offered as copy-ready lines. */
+  didYouMean: string;
 }> = {
   english: {
     lead: {
@@ -170,12 +172,14 @@ const GUIDE_TEXT: Record<CopyLanguage, {
       no_price: () => "I couldn't find a price in your caption, so nothing was added.",
       already_exists: (n) => `"${n}" is already in your products, so nothing was added.`,
       both_channels: () => "Your caption says both Instagram only and website only, so nothing was added.",
+      which_product: () => "I couldn't tell which product this photo is for, so nothing was changed.",
     },
     add: "To add a new product, send the photo with its name, price and stock:",
     addExample: "Product name ₹499 10 pcs",
     change: "To change a product's photo, send the new photo with:",
     channel: 'To sell it in one place only, add "instagram only" or "website only".',
     tip: (e) => `Tip: to change a product's photo later, send the new photo with: ${e}`,
+    didYouMean: "If it's a new photo for one of these, send it again with:",
   },
   hinglish: {
     lead: {
@@ -184,12 +188,14 @@ const GUIDE_TEXT: Record<CopyLanguage, {
       no_price: () => "Caption mein price nahi mila, isliye kuch add nahi hua.",
       already_exists: (n) => `"${n}" pehle se aapke products mein hai, isliye kuch add nahi hua.`,
       both_channels: () => "Caption mein Instagram only aur website only dono likha hai, isliye kuch add nahi hua.",
+      which_product: () => "Samajh nahi aaya ye photo kis product ki hai, isliye kuch nahi badla.",
     },
     add: "Naya product add karne ke liye photo ke saath naam, price aur stock likhiye:",
     addExample: "Product ka naam ₹499 10 pcs",
     change: "Kisi product ki photo badalni ho to nayi photo ke saath likhiye:",
     channel: 'Sirf ek jagah bechna ho to "instagram only" ya "website only" jodiye.',
     tip: (e) => `Tip: baad mein kisi product ki photo badalni ho to nayi photo ke saath likhiye: ${e}`,
+    didYouMean: "Agar inmein se kisi ki nayi photo hai, to photo dobara bhejiye, saath mein likhiye:",
   },
   hindi: {
     lead: {
@@ -198,12 +204,14 @@ const GUIDE_TEXT: Record<CopyLanguage, {
       no_price: () => "कैप्शन में दाम नहीं मिला, इसलिए कुछ नहीं जोड़ा गया।",
       already_exists: (n) => `"${n}" पहले से आपके प्रोडक्ट्स में है, इसलिए कुछ नहीं जोड़ा गया।`,
       both_channels: () => "कैप्शन में Instagram only और website only दोनों लिखे हैं, इसलिए कुछ नहीं जोड़ा गया।",
+      which_product: () => "समझ नहीं आया यह फ़ोटो किस प्रोडक्ट की है, इसलिए कुछ नहीं बदला।",
     },
     add: "नया प्रोडक्ट जोड़ने के लिए फ़ोटो के साथ नाम, दाम और स्टॉक लिखिए:",
     addExample: "प्रोडक्ट का नाम ₹499 10 pcs",
     change: "किसी प्रोडक्ट की फ़ोटो बदलनी हो तो नई फ़ोटो के साथ लिखिए:",
     channel: 'सिर्फ़ एक जगह बेचना हो तो "instagram only" या "website only" जोड़िए।',
     tip: (e) => `सुझाव: बाद में किसी प्रोडक्ट की फ़ोटो बदलनी हो तो नई फ़ोटो के साथ लिखिए: ${e}`,
+    didYouMean: "अगर इनमें से किसी की नई फ़ोटो है, तो फ़ोटो दोबारा भेजिए, साथ में लिखिए:",
   },
 };
 
@@ -216,12 +224,16 @@ function changeExample(language: CopyLanguage, productName: string | null): stri
  * What to send, with examples. `exampleProduct` is one of the owner's own
  * products; for "already exists" the product they named is the example.
  */
-export function photoGuide(reason: GuideReason, language: CopyLanguage, exampleProduct: string | null, named: string | null = null): string {
+export function photoGuide(reason: GuideReason, language: CopyLanguage, exampleProduct: string | null, named: string | null = null, suggestions: string[] = []): string {
   const t = GUIDE_TEXT[language];
   const change = changeExample(language, reason === "already_exists" && named ? named : exampleProduct);
   // Already there: changing its photo is almost certainly what was meant,
   // so that comes first.
   if (reason === "already_exists") return `${t.lead.already_exists(named)}\n\n${t.change}\n${change}`;
+  // O2: the products it might be, each as the exact line to send.
+  if (reason === "which_product" && suggestions.length) {
+    return `${t.lead.which_product(null)}\n\n${t.didYouMean}\n${suggestions.map((n) => changeExample(language, n)).join("\n")}\n\n${t.add}\n${t.addExample}`;
+  }
   return `${t.lead[reason](named)}\n\n${t.add}\n${t.addExample}\n\n${t.change}\n${change}\n\n${t.channel}`;
 }
 
