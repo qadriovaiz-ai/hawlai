@@ -76,14 +76,45 @@ export function approvalCode(id: string): string {
  * requested" — and the owner was asked to approve without knowing which
  * product or which numbers. `cardLine` carries the preview's summary.
  */
-export function cardsForWhatsApp(artifacts: { approval?: { id: string } | null; cardLine?: string | null; confirm?: string | null; label?: string | null }[]): string | null {
-  const cards = (artifacts ?? []).filter((a) => a?.approval?.id);
+type CardArtifact = {
+  approval?: { id: string } | null;
+  cardLine?: string | null;
+  confirm?: string | null;
+  label?: string | null;
+  publish?: { target?: string; label?: string; payload?: Record<string, unknown> } | null;
+};
+
+/**
+ * A SOCIAL POST'S CARD, as WhatsApp can show it — S3 of
+ * docs/PLAN-WHATSAPP-SOCIAL-POSTS.md, 29 Nov 2026. That card keeps its own
+ * Publish button on the dashboard, so its approval rides on the button's
+ * payload rather than as `approval`; WhatsApp never saw it, and the owner
+ * got no code. Read from there, and said as: where it goes, and whether the
+ * photo sent just before goes with it.
+ */
+export function socialPostCard(a: CardArtifact): { id: string; line: string; imageUrl: string | null } | null {
+  if (a?.publish?.target !== "social_post") return null;
+  const id = a.publish.payload?.approval_id;
+  if (typeof id !== "string" || !id.trim()) return null;
+  const imageUrl = typeof a.publish.payload?.image_url === "string" && a.publish.payload.image_url ? String(a.publish.payload.image_url) : null;
+  const where = String(a.publish.label ?? "Publish").replace(/^Publish to /, "Post to ");
+  return { id, imageUrl, line: `${where} — the caption above${imageUrl ? ", with the photo above" : ""}, exactly as shown. Public as soon as you say haan.` };
+}
+
+export function cardsForWhatsApp(artifacts: CardArtifact[]): string | null {
+  const cards = (artifacts ?? [])
+    .map((a) => {
+      if (a?.approval?.id) {
+        const what = String(a.cardLine || a.confirm || a.label || "the change above").replace(/\s+/g, " ").trim();
+        return { id: a.approval.id, what };
+      }
+      const post = socialPostCard(a);
+      return post ? { id: post.id, what: post.line } : null;
+    })
+    .filter((c): c is { id: string; what: string } => Boolean(c));
   if (!cards.length) return null;
-  const lines = cards.map((a) => {
-    const what = String(a.cardLine || a.confirm || a.label || "the change above").replace(/\s+/g, " ").trim();
-    return `• ${approvalCode(a.approval!.id)}: ${what.length > 300 ? `${what.slice(0, 299)}…` : what}`;
-  });
-  const code = approvalCode(cards[0].approval!.id);
+  const lines = cards.map((c) => `• ${approvalCode(c.id)}: ${c.what.length > 300 ? `${c.what.slice(0, 299)}…` : c.what}`);
+  const code = approvalCode(cards[0].id);
   return `Waiting for your OK:\n${lines.join("\n")}\n\nReply "haan ${code}" to approve, or "nahi ${code}" to reject. Nothing changes until you do.`;
 }
 

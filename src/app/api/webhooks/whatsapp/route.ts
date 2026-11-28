@@ -5,7 +5,7 @@ import { runMasterBrainChat } from "@/lib/agents/masterBrainV2";
 import { checkAndRecordMessageUsage } from "@/lib/usage/messageLimits";
 import { getDealershipPlanLimits, hasFeature } from "@/lib/plans";
 import { applyApprovalDecision } from "@/lib/approvals/decide";
-import { describeApproval, cardsForWhatsApp } from "@/lib/whatsapp/approvalReply";
+import { describeApproval, cardsForWhatsApp, socialPostCard } from "@/lib/whatsapp/approvalReply";
 import { parseDecision, resolvePending, cannotTell, type Pending } from "@/lib/whatsapp/pendingReply";
 import { pendingSuggestionRows, applySuggestionDecision } from "@/lib/whatsapp/suggestionReply";
 import { pendingSuggestions } from "@/lib/onboarding/suggestions";
@@ -275,6 +275,13 @@ ${result.produced.note}` : ""}`
     await supabase.from("whatsapp_chat_sessions").upsert({ dealership_id: dealership.id, phone_number: phone, history: newHistory, updated_at: new Date().toISOString() }, { onConflict: "phone_number" });
 
     await sendWhatsAppText(phone, result.reply);
+    // S3 (29 Nov 2026): A POST'S PHOTO, BEFORE ITS CODE. The owner approves
+    // a picture and a caption together, so the picture is shown here —
+    // after the caption, before "haan CODE" — exactly the one "haan" posts.
+    for (const artifact of result.artifacts) {
+      const post = socialPostCard(artifact as any);
+      if (post?.imageUrl) await sendWhatsAppImage(phone, post.imageUrl, "The photo for this post");
+    }
     if (cards) await sendWhatsAppText(phone, cards);
     for (const artifact of result.artifacts) {
       if (artifact.type === "image" && artifact.url) await sendWhatsAppImage(phone, artifact.url, artifact.label);

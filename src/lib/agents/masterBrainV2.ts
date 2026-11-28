@@ -312,7 +312,13 @@ export async function executeTool(
    * reason the recall section is: a WhatsApp turn has no chat
    * conversation row, and every existing caller passes five arguments.
    */
-  conversationId?: string | null
+  conversationId?: string | null,
+  /**
+   * The owner's OWN words this turn — not the model's summary of them.
+   * Decision B of docs/PLAN-WHATSAPP-SOCIAL-POSTS.md (29 Nov 2026): a post
+   * goes only where the owner said, and that is read from what they said.
+   */
+  ownerMessage?: string | null
 ): Promise<any> {
   const gatedFeature: GatedFeatureKey | undefined =
     toolName === "manage_watch" && input?.kind === "competitor" ? "competitorIntel" : TOOL_FEATURE_MAP[toolName];
@@ -465,10 +471,26 @@ export async function executeTool(
       }
     }
     case "generate_content": {
+      // DECISION B (29 Nov 2026): WHERE A POST GOES IS THE OWNER'S WORD.
+      // Read from what they said, by code, BEFORE anything is written: no
+      // platform named means they are asked, and nothing is generated —
+      // the model never picks one. One named overrides the model's choice.
+      let contentType = String(input.contentType);
+      if ((contentType === "instagram_post" || contentType === "facebook_post") && typeof ownerMessage === "string") {
+        const { platformsNamed } = await import("../social/postPicture");
+        const said = platformsNamed(ownerMessage);
+        if (!said.length) {
+          return {
+            needs_platform: true,
+            note: "The owner didn't say where this post goes. Ask them in one short line: Instagram or Facebook? Do NOT write the post, and do NOT choose a platform for them — wait for their answer, then call this again.",
+          };
+        }
+        if (said.length === 1) contentType = said[0] === "instagram" ? "instagram_post" : "facebook_post";
+      }
       const facts = await factsFor(supabase, ctx);
       // The last few pieces, so a caption asked for in chat doesn't repeat
       // the opening and rhythm of the last one (the page already did this).
-      const { output, _fallback, _aiFailure } = await generateContent(input.contentType, ctx.name, ctx.category, input.topic ?? "", { tone_of_voice: ctx.toneOfVoice, messaging_pillars: [], preferred_language: facts?.brand?.language ?? null }, { supabase, dealershipId: ctx.id }, groundingContext, facts, "draft", {
+      const { output, _fallback, _aiFailure } = await generateContent(contentType, ctx.name, ctx.category, input.topic ?? "", { tone_of_voice: ctx.toneOfVoice, messaging_pillars: [], preferred_language: facts?.brand?.language ?? null }, { supabase, dealershipId: ctx.id }, groundingContext, facts, "draft", {
         recent: await recentCopy(supabase, ctx.id),
         // F-Q1. reviseForSpecificity was built, tested, and wired to the
         // DEPARTMENT PAGE only - so the five caption sentences that went
@@ -487,16 +509,29 @@ export async function executeTool(
       // F-22: a reply that could not be read is an error, not a draft.
       const malformed = malformedToolError({ output, _fallback } as any);
       if (malformed) return malformed;
-      const savedId = _fallback ? null : await saveGenerated(supabase, ctx.id, "content_pieces", { content_type: input.contentType, topic: input.topic ?? "", output });
+      const savedId = _fallback ? null : await saveGenerated(supabase, ctx.id, "content_pieces", { content_type: contentType, topic: input.topic ?? "", output });
       // WHERE THIS COULD GO, resolved now — before any card offers to
       // publish it. extractArtifact is synchronous and cannot ask the
       // database, which is how a button that published to a Facebook
       // Page came to be labelled "Instagram Post"
       // (src/lib/chat/destinations.ts).
-      const destinations = SOCIAL_POST_TYPES.has(String(input.contentType))
+      const destinations = SOCIAL_POST_TYPES.has(contentType)
         ? await readDestinations(supabase, ctx.id)
         : null;
-      const withDest = destinations ? { ...output, _destinations: destinations } : output;
+      // S1 / DECISION A (29 Nov 2026): A POST ABOUT ONE OF THE SHOP'S
+      // PRODUCTS CARRIES THAT PRODUCT'S OWN PHOTO — real, free, already the
+      // owner's. One product only: two fitting means no guess and no photo.
+      // An AI picture only when the owner asks for one (generate_graphic).
+      let picture: { url: string; product: string } | null = null;
+      if (SOCIAL_POST_TYPES.has(contentType)) {
+        const { productForPost } = await import("../social/postPicture");
+        const { fetchCatalog: catalogForPost } = await import("../claims/businessFacts");
+        const product = productForPost(`${input.topic ?? ""} ${ownerMessage ?? ""}`, await catalogForPost(supabase, ctx.id));
+        if (product?.images?.[0]) picture = { url: product.images[0], product: product.name };
+      }
+      const withDest = destinations
+        ? { ...output, _destinations: destinations, _contentType: contentType, ...(picture ? { _imageUrl: picture.url, _imageSource: "site", _imageProduct: picture.product } : {}) }
+        : output;
 
       // G-3 STEP 4: THE RECORD BESIDE THE CARD.
       //
@@ -516,11 +551,15 @@ export async function executeTool(
       // destinations are resolved here.
       let postApprovalId: string | null = null;
       const wantedPlatform: "facebook" | "instagram" | null =
-        String(input.contentType) === "instagram_post" ? "instagram"
-        : String(input.contentType) === "facebook_post" ? "facebook"
+        contentType === "instagram_post" ? "instagram"
+        : contentType === "facebook_post" ? "facebook"
         : null;
       const postTo = wantedPlatform && destinations ? (destinations as any)[wantedPlatform] : null;
-      if (postTo?.connected && !_fallback) {
+      // Instagram takes no post without a picture: with no product photo, no
+      // publish card is made — one that could never post would only fail
+      // after "haan". The note tells the owner what to do instead.
+      const instagramWithoutPicture = wantedPlatform === "instagram" && !picture;
+      if (postTo?.connected && !_fallback && !instagramWithoutPicture) {
         // composePost on the SAME output the card will compose from, so
         // the text on the row is the text on the card. On 8 October 2026
         // two different composers produced two different strings and the
@@ -528,7 +567,7 @@ export async function executeTool(
         const agreedText = composePost(withDest).text;
         if (agreedText.trim()) {
           const { publicPostConfirm } = await import("../chat/postConfirm");
-          const postConfirm = publicPostConfirm(postTo, { hasImage: false });
+          const postConfirm = publicPostConfirm(postTo, { hasImage: Boolean(picture) });
           const { requestApproval } = await import("../chat/requestApproval");
           const askedPost = await requestApproval(supabase, ctx.id, {
             actionType: "publish_social_post",
@@ -538,6 +577,8 @@ export async function executeTool(
               expect_text: agreedText,
               content_piece_id: savedId,
               confirm: postConfirm,
+              // The picture that goes with it — what "haan" publishes (S2).
+              ...(picture ? { image_url: picture.url, image_source: "site", image_product: picture.product } : {}),
             },
             requestedBy: "master_chat:generate_content",
             confirm: postConfirm,
@@ -567,7 +608,13 @@ export async function executeTool(
             `Saved as a draft on the Content Marketing page.`,
             postApprovalId ? "There is a publish card in this message for it." : "Nothing has been published or sent — no post or live change has happened yet.",
             "Do NOT say it is live, posted, sent or done unless the card has been approved.",
-          ].join(" ")
+            picture ? `It carries the product's own photo (${picture.product}).` : "",
+            instagramWithoutPicture
+              ? "Instagram needs a picture and this post has none (no single product of theirs fits it), so it CANNOT be approved with a code. Tell the owner plainly: name the product the post is about (its photo is used), or attach a photo on the dashboard card, or ask for an AI picture."
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" ")
         : "The content was generated, but it could not be saved as a draft. Say plainly that this piece was not saved — there is nothing to view for it on the Content Marketing page.";
       return withBrandVoiceCheck(savedId ? { ...withApproval, _savedId: savedId, note: contentNote } : { ...withApproval, note: contentNote }, resolvedBrandVoice);
     }
@@ -5739,7 +5786,11 @@ export function extractArtifact(toolName: string, input: any, result: any): Arti
       const artifact = deriveContentArtifact(toolName, input?.contentType ? String(input.contentType).replace(/_/g, " ") : "Content", result, departmentHref);
       // A caption is something you POST; a blog outline is something
       // you keep. Only the first gets a publish button.
-      if (SOCIAL_POST_TYPES.has(String(input?.contentType))) {
+      // The platform the TOOL settled from the owner's own words (decision
+      // B, 29 Nov 2026), not the model's first guess — so the card and the
+      // approval row always agree.
+      const settledType = String(result?._contentType ?? input?.contentType);
+      if (SOCIAL_POST_TYPES.has(settledType)) {
         // THE DESTINATION IS RESOLVED BEFORE THE BUTTON EXISTS, in the
         // tool (which has the database); extractArtifact is synchronous
         // and cannot ask. It travels on the result as _destinations.
@@ -5756,7 +5807,7 @@ export function extractArtifact(toolName: string, input: any, result: any): Arti
         // button that published to a Facebook Page. Offering the other
         // platform in WORDS is help; offering it as a button on a card
         // labelled for the first one is the bug.
-        const type = String(input?.contentType);
+        const type = settledType;
         const wanted: "facebook" | "instagram" | null =
           type === "instagram_post" ? "instagram" : type === "facebook_post" ? "facebook" : null;
         const to = wanted ? result?._destinations?.[wanted] : null;
@@ -5770,6 +5821,11 @@ export function extractArtifact(toolName: string, input: any, result: any): Arti
               // the payload so the endpoint can refuse a replay, and the
               // card keeps everything else it already had (G-3 step 4).
               approvalId: result?._postApprovalId ?? null,
+              // S1 (29 Nov 2026): the product's own photo — the same one on
+              // the approval row. Absent, the card's own picker still offers
+              // a photo for Instagram, as before.
+              imageUrl: typeof result?._imageUrl === "string" ? result._imageUrl : null,
+              imageSource: result?._imageSource === "site" ? "site" : null,
             })
           : null;
         if (publish) artifact.publish = publish;
@@ -6438,7 +6494,7 @@ A junior marketer takes a request literally and produces the thing asked for. A 
       toolsUsed.push(block.name);
       let result;
       try {
-        result = await executeTool(supabase, ctx, block.name, block.input, groundingContext, conversationId);
+        result = await executeTool(supabase, ctx, block.name, block.input, groundingContext, conversationId, message);
       } catch (err: any) {
         result = { error: err.message };
       }

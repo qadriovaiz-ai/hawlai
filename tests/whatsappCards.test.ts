@@ -45,8 +45,10 @@ describe("the card, as WhatsApp can show it", () => {
   it("THE WEBHOOK SENDS THEM AFTER THE CHAT'S REPLY — read with comments stripped", () => {
     // Since the DD23 fix (28 Nov 2026) the cards are computed first, so the
     // chat's history remembers them with the reply — then both are sent.
+    // S3 (29 Nov 2026): a social post's photo goes BETWEEN them — after the
+    // caption, before the code — so "with the photo above" is true.
     expect(code("src/app/api/webhooks/whatsapp/route.ts")).toMatch(
-      /const cards = cardsForWhatsApp\(result\.artifacts as any\[\]\);[\s\S]*?await sendWhatsAppText\(phone, result\.reply\);\s*if \(cards\) await sendWhatsAppText\(phone, cards\);/
+      /const cards = cardsForWhatsApp\(result\.artifacts as any\[\]\);[\s\S]*?await sendWhatsAppText\(phone, result\.reply\);\s*for \(const artifact of result\.artifacts\) \{\s*const post = socialPostCard\(artifact as any\);\s*if \(post\?\.imageUrl\) await sendWhatsAppImage\(phone, post\.imageUrl, "The photo for this post"\);\s*\}\s*if \(cards\) await sendWhatsAppText\(phone, cards\);/
     );
   });
 });
