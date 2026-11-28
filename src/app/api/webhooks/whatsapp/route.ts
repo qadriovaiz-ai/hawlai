@@ -16,6 +16,7 @@ import { rememberInWhatsAppChat } from "@/lib/whatsapp/sessionHistory";
 import { readPhotoMessages, type PhotoMessage } from "@/lib/whatsapp/photoProduct";
 import { handleProductPhoto, answerWaitingPhoto, keepWaitingPhoto } from "@/lib/catalog/productPhotoTurn";
 import { downloadWhatsAppMedia } from "@/lib/whatsapp/metaClient";
+import { readMessageIds, claimDelivery, afterResponse } from "@/lib/whatsapp/deliveryOnce";
 import { NextResponse } from "next/server";
 
 export const maxDuration = 300; // Master Chat's tool loop can take a while, same reasoning as the web route
@@ -451,40 +452,57 @@ export async function POST(request: Request) {
 
   const supabase = createServiceClient();
 
-  // EVERY MESSAGE, NOT THE FIRST. Meta can carry several in one
-  // delivery, and the dropped one is as likely to be the decision as
-  // the chat. Sequentially, because two Master Chat turns for the same
-  // owner running at once would interleave their tool calls.
-  const read = readInbound(body, provider);
-  for (const message of read.messages) {
-    await handleOneMessage(message.phone, message.text, supabase);
+  // F0 (29 Nov 2026): ONE DELIVERY, ACTED ON ONCE. The ids are claimed
+  // before any work (migration 251) — a resend of a delivery already
+  // being handled stops here — and the work runs AFTER the answer to the
+  // provider, so Meta has no reason to resend at all. One "instagram post
+  // banao" was answered five times before this.
+  const claim = await claimDelivery(supabase, readMessageIds(body, provider));
+  if (claim === "repeat") {
+    console.error("[whatsapp] a re-sent delivery was ignored — its messages are already being handled");
+    return NextResponse.json({ ok: true });
   }
 
-  // TEMPLATE BUTTON TAPS — Seller Mode O3. Read by their own parser:
-  // readInbound still counts a button as skipped (whatsappInbound pins it).
-  const taps = provider === "meta" ? readButtonTaps(body) : [];
-  for (const tap of taps) {
-    await handleOneTap(tap.phone, tap.payload, supabase);
-  }
+  await afterResponse(async () => {
+    try {
+      // EVERY MESSAGE, NOT THE FIRST. Meta can carry several in one
+      // delivery, and the dropped one is as likely to be the decision as
+      // the chat. Sequentially, because two Master Chat turns for the same
+      // owner running at once would interleave their tool calls.
+      const read = readInbound(body, provider);
+      for (const message of read.messages) {
+        await handleOneMessage(message.phone, message.text, supabase);
+      }
 
-  // PRODUCT PHOTOS — Seller Mode W1. Their own parser too: readInbound
-  // still counts an image as skipped (whatsappInbound pins it).
-  const photos = provider === "meta" ? readPhotoMessages(body) : [];
-  for (const photo of photos) {
-    await handleOnePhoto(photo, supabase);
-  }
+      // TEMPLATE BUTTON TAPS — Seller Mode O3. Read by their own parser:
+      // readInbound still counts a button as skipped (whatsappInbound pins it).
+      const taps = provider === "meta" ? readButtonTaps(body) : [];
+      for (const tap of taps) {
+        await handleOneTap(tap.phone, tap.payload, supabase);
+      }
 
-  // WHY NOTHING HAPPENED, recorded rather than guessed at later. An
-  // empty read with no explanation is indistinguishable from a
-  // provider that never called — which is the hardest WhatsApp report
-  // to answer.
-  if (!read.messages.length && !taps.length && !photos.length && read.skipped.length) {
-    await recordDeliveryStandalone({
-      source: "whatsapp",
-      outcome: "nothing_to_reply_to",
-      detail: `nothing actionable: ${read.skipped.slice(0, 3).join("; ")}`,
-    });
-  }
+      // PRODUCT PHOTOS — Seller Mode W1. Their own parser too: readInbound
+      // still counts an image as skipped (whatsappInbound pins it).
+      const photos = provider === "meta" ? readPhotoMessages(body) : [];
+      for (const photo of photos) {
+        await handleOnePhoto(photo, supabase);
+      }
+
+      // WHY NOTHING HAPPENED, recorded rather than guessed at later. An
+      // empty read with no explanation is indistinguishable from a
+      // provider that never called — which is the hardest WhatsApp report
+      // to answer.
+      if (!read.messages.length && !taps.length && !photos.length && read.skipped.length) {
+        await recordDeliveryStandalone({
+          source: "whatsapp",
+          outcome: "nothing_to_reply_to",
+          detail: `nothing actionable: ${read.skipped.slice(0, 3).join("; ")}`,
+        });
+      }
+    } catch (err: any) {
+      console.error("[whatsapp] handling a delivery failed:", err?.message ?? err);
+    }
+  });
 
   return NextResponse.json({ ok: true });
 }
