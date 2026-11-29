@@ -5,7 +5,7 @@ import { runMasterBrainChat } from "@/lib/agents/masterBrainV2";
 import { checkAndRecordMessageUsage } from "@/lib/usage/messageLimits";
 import { getDealershipPlanLimits, hasFeature } from "@/lib/plans";
 import { applyApprovalDecision } from "@/lib/approvals/decide";
-import { describeApproval, cardsForWhatsApp, approvalCode } from "@/lib/whatsapp/approvalReply";
+import { describeApproval, cardsForWhatsApp, approvalCode, withoutApprovalInstructions } from "@/lib/whatsapp/approvalReply";
 import { approvalCard, postCard, cardTextFromRow, checkTap, parseApprovalTap, readInteractiveTaps, tapAsTyped, storeCardMessageId, type ApprovalRow, type InteractiveTap } from "@/lib/whatsapp/approvalButtons";
 import { readVoiceMessages, voiceNeedsCode, heardLine, needsEcho, FORWARDED_AUDIO, UNCLEAR_VOICE, VOICE_NOT_READ, type VoiceMessage } from "@/lib/whatsapp/voiceNote";
 import { transcribeVoiceNote } from "@/lib/ai/transcribe";
@@ -193,7 +193,7 @@ async function handleOneMessage(phone: string, text: string, supabase: ReturnTyp
         ...pendingSuggestionRows(answers ?? []),
       ];
 
-      const found = resolvePending(pending, reply);
+      const found = resolvePending(pending, reply, lastSaid);
       if (!found.ok) {
         // NEVER A BEST GUESS. Every failure is a question back, which
         // costs him one message; guessing costs him whatever the wrong
@@ -306,6 +306,13 @@ ${result.produced.note}` : ""}`
     // inferred from that absence, because a fresh /chat screen has no
     // conversation either.
     const result = await runMasterBrainChat(supabase, dealership.id, history, text, null, "whatsapp");
+    // CODES ONLY FROM CODE (29 Nov 2026, see withoutApprovalInstructions):
+    // when this turn made a card, the model's own "approve with haan …"
+    // lines go — BEFORE anything below sends the reply or remembers it, so
+    // a wrong code is neither shown nor learned from on the next turn.
+    if (cardsForWhatsApp(result.artifacts as any[]) || postPreviews(result.artifacts as any[]).length) {
+      result.reply = withoutApprovalInstructions(result.reply);
+    }
 
     // SOCIAL POSTS ARE SHOWN BY CODE, NOT BY THE MODEL (29 Nov 2026): the
     // photo, the exact words, then the code, or the exact reason there is
@@ -347,7 +354,8 @@ ${result.produced.note}` : ""}`
     const newHistory = [...history, { role: "user", content: text }, { role: "assistant", content: assistantSaid }];
     await supabase.from("whatsapp_chat_sessions").upsert({ dealership_id: dealership.id, phone_number: phone, history: newHistory, updated_at: new Date().toISOString() }, { onConflict: "phone_number" });
 
-    await sendWhatsAppText(phone, result.reply);
+    // A reply that was ONLY approve instructions is empty now: the card says it all.
+    if (result.reply.trim()) await sendWhatsAppText(phone, result.reply);
     // Buttons when every card could be sent with them; otherwise the typed
     // codes, for all of them. The memory above keeps the typed version.
     if (cards && !(await sendCardsWithButtons(phone, supabase, result.artifacts as any[]))) await sendWhatsAppText(phone, cards);

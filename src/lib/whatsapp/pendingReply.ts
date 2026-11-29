@@ -139,11 +139,25 @@ export type Resolution = { ok: true; row: Pending } | { ok: false; reason: Unres
  * back to the owner, which costs him one message; the alternative costs
  * him whatever the wrong one did.
  */
-export function resolvePending(pending: Pending[] | null | undefined, reply: Decision): Resolution {
+export function resolvePending(pending: Pending[] | null | undefined, reply: Decision, lastSaid: string | null = null): Resolution {
   const rows = (pending ?? []).filter((r) => r && typeof r.id === "string" && r.id);
   if (!rows.length) return { ok: false, reason: "none_pending" };
 
   if (!reply.code) {
+    // THE CARD JUST SHOWN — the founder's decision, 29 Nov 2026. He typed
+    // "Haa" straight under the 380C card and got a list of ten, because a
+    // bare yes counted only when ONE thing was waiting anywhere. When our
+    // last message showed exactly ONE code, a bare yes is as attached to it
+    // as a tap on its button, whatever else is queued. TWO OR MORE shown is
+    // still a question back: no guessing between cards made together.
+    // (By voice a bare yes never gets here — voiceNeedsCode stops it first.)
+    const shown = [...new Set(codesShown(lastSaid))];
+    if (shown.length === 1) {
+      const matches = rows.filter((r) => shortCode(r.id) === shown[0]);
+      if (matches.length === 1) return { ok: true, row: matches[0] };
+      if (matches.length > 1) return { ok: false, reason: "many_match" };
+      // The card shown has been decided since: the rules below, unchanged.
+    }
     // THE ONE-PENDING EXCEPTION, and it counts ACROSS BOTH KINDS. An
     // approval and a suggestion both waiting is two things, however
     // different they are, and "haan" does not say which.

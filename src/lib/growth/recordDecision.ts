@@ -97,7 +97,12 @@ export async function recordDecision(supabase: any, input: DecisionInput): Promi
       .eq("kind", input.kind);
     query = aboutId
       ? query.eq(input.opportunityId ? "opportunity_id" : "goal_id", aboutId)
-      : query.contains("why", aboutWhy);
+      // AS JSON TEXT, NEVER AS A LIST (29 Nov 2026). supabase-js turns an
+      // array into a Postgres ARRAY literal — cs.{[object Object]} — and a
+      // jsonb column refuses it: "invalid input syntax for type json". Every
+      // approval since S5 failed here; the live table had 0 approval rows
+      // against 44 approvals. A string is sent exactly as given.
+      : query.contains("why", JSON.stringify(aboutWhy));
     const { data: existing, error: readError } = await query.limit(1);
     // A FAILED READ DOES NOT MEAN "THERE IS NONE". Writing a second row
     // on a hiccup would give one action two outcomes, which is the

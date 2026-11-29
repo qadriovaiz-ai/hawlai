@@ -17,6 +17,7 @@
 // tests across ten files are the specification.
 
 import { createClient } from "@/lib/supabase/server";
+import { isPastExpiry, expireApprovalNow } from "@/lib/automation/staleApprovalDetection";
 import { recordDecisionQuietly } from "@/lib/growth/recordDecision";
 import { measureForAction } from "@/lib/growth/measures";
 import { createServiceClient } from "@/lib/supabase/service";
@@ -220,6 +221,23 @@ export async function applyApprovalDecision(
       },
       { status: 409 }
     );
+  }
+
+  // TOO OLD TO APPROVE — 24 hours, the founder's decision of 29 Nov 2026
+  // (lib/automation/staleApprovalDetection). Checked HERE as well as in the
+  // daily run, because that runs once a day and would otherwise let a
+  // 40-hour-old card through. Closed now and refused, before anything runs.
+  //
+  // EXCEPT A PAYMENT CHECK. "Did the money reach you?" is not yesterday's
+  // intent going stale — it is a fact the seller reports when the UPI
+  // credit shows, which can be days later. (Its card still closes in the
+  // daily run; the order's own button and the Orders tab confirm without
+  // one.)
+  //
+  // Rejecting an old card is still allowed: saying no is never the slow path.
+  if (status === "approved" && approval.action_type !== "confirm_dm_payment" && isPastExpiry(approval.created_at)) {
+    const said = await expireApprovalNow(service, String(id));
+    return NextResponse.json({ error: said, already: "expired" }, { status: 409 });
   }
 
   // THE DISPATCH ENVELOPE — S6/P1.

@@ -58,6 +58,42 @@ function maskQuotes(text: string): { masked: string; restore: (s: string) => str
   return { masked, restore };
 }
 
+/**
+ * A percentage that is ARITHMETIC ON TWO PRICES in the same reply is not a
+ * claim the chat is making.
+ *
+ * 29 Nov 2026, twice in one evening: the owner asked "Lavender ka price 599
+ * kar do" and the reply's "₹499 → ₹599 (20% increase)" was withheld as "a
+ * promised result" — then "₹100 → ₹200 (100% increase)" the same way. The
+ * RESULTS rule in claimCheck exists for "30% more sales", and it matches any
+ * "<n>% increase". Here the number is the owner's own instruction, worked out.
+ *
+ * MASKED ONLY WHEN: the reply holds two prices whose change is that
+ * percentage (to within one point), AND the words after it don't make it a
+ * result ("…increase in sales" is still a claim and is still checked).
+ * Only the chat's prose to the owner — never copy a customer reads.
+ */
+const PRICE_IN_TEXT = /(?:₹|\brs\.?|\binr)\s?(\d[\d,]*(?:\.\d{1,2})?)/gi;
+const CHANGE_PERCENT =
+  /(\d{1,4}(?:\.\d+)?)\s*%\s*(?:increase|decrease|hike|cut|higher|lower|more|less|kam|zyada|zyaada)\b(?!\s+(?:in|of|on|for|to|sales|leads|customers|orders|revenue|profits?|returns|roi|growth|results|reach|traffic|visitors|conversions?)\b)/gi;
+const ARITH = "\u0002";
+
+export function maskPriceArithmetic(text: string): { masked: string; restore: (s: string) => string } {
+  const prices = [...text.matchAll(PRICE_IN_TEXT)].map((m) => Number(m[1].replace(/,/g, ""))).filter((n) => Number.isFinite(n) && n > 0);
+  const changes: number[] = [];
+  for (const a of prices) for (const b of prices) if (a !== b) changes.push((Math.abs(b - a) / a) * 100);
+  const held: string[] = [];
+  const masked = !changes.length
+    ? text
+    : text.replace(CHANGE_PERCENT, (m, p) => {
+        if (!changes.some((c) => Math.abs(c - Number(p)) <= 1)) return m;
+        held.push(m);
+        return `${ARITH}${held.length - 1}${ARITH}`;
+      });
+  const restore = (s: string) => s.replace(new RegExp(`${ARITH}(\\d+)${ARITH}`, "g"), (_, i) => held[Number(i)] ?? "");
+  return { masked, restore };
+}
+
 export type ReplyCheck = {
   /** The reply with claim-carrying sentences withheld. Quoted claims are untouched. */
   reply: string;
@@ -78,7 +114,11 @@ export function checkReplyClaims(reply: string, facts: BusinessFacts | null | un
   const text = reply ?? "";
   if (!text.trim()) return { reply: text, removed: [], note: null };
 
-  const { masked, restore } = maskQuotes(text);
+  // Quotes first, then price arithmetic, undone in the reverse order.
+  const quoted = maskQuotes(text);
+  const arithmetic = maskPriceArithmetic(quoted.masked);
+  const masked = arithmetic.masked;
+  const restore = (s: string) => quoted.restore(arithmetic.restore(s));
 
   // A BACKSTORY TYPED STRAIGHT INTO THE CONVERSATION (item 4.10).
   //

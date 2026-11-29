@@ -1,4 +1,6 @@
-// An approval nobody decided closes itself after 14 days.
+// An approval nobody decided closes itself after 24 HOURS (the founder's
+// decision of 29 Nov 2026 — it was 14 days), and is refused at the moment
+// of approving once it is older than that, not only in the daily run.
 //
 // Notifying was the whole of this: after two days the owner was told,
 // and then the row sat pending forever. One card on a live account has
@@ -8,9 +10,11 @@
 // yesterday's intent to today's business.
 
 import { describe, it, expect } from "vitest";
-import { expireOldApprovals } from "@/lib/automation/staleApprovalDetection";
+import { expireOldApprovals, isPastExpiry, expireApprovalNow, EXPIRE_AFTER_HOURS } from "@/lib/automation/staleApprovalDetection";
+import { code } from "./helpers/source";
 
 const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
 const NOW = new Date("2026-10-02T00:00:00Z").getTime();
 
 /**
@@ -54,17 +58,18 @@ function db(rows: { id: string; created_at: string; status: string }[]) {
 }
 
 describe("expiring an old approval", () => {
-  it("closes one that has waited longer than a fortnight", async () => {
-    const store = db([{ id: "a1", created_at: new Date(NOW - 20 * DAY).toISOString(), status: "pending" }]);
+  it("closes one that has waited longer than 24 hours", async () => {
+    expect(EXPIRE_AFTER_HOURS).toBe(24);
+    const store = db([{ id: "a1", created_at: new Date(NOW - 25 * HOUR).toISOString(), status: "pending" }]);
     expect(await expireOldApprovals(store as any, "d1", NOW)).toBe(1);
     const approval = store.writes.find((w) => w.table === "pending_approvals")!;
     expect(approval.values.status).toBe("expired");
-    expect(approval.values.rejection_reason).toMatch(/Nobody decided within 14 days/);
+    expect(approval.values.rejection_reason).toMatch(/Nobody decided within 24 hours/);
     expect(approval.values.rejection_reason).toMatch(/Ask again/);
   });
 
-  it("leaves one that is merely old alone", async () => {
-    const store = db([{ id: "a1", created_at: new Date(NOW - 10 * DAY).toISOString(), status: "pending" }]);
+  it("leaves one younger than 24 hours alone", async () => {
+    const store = db([{ id: "a1", created_at: new Date(NOW - 23 * HOUR).toISOString(), status: "pending" }]);
     expect(await expireOldApprovals(store as any, "d1", NOW)).toBe(0);
     expect(store.writes).toEqual([]);
   });
@@ -85,5 +90,64 @@ describe("expiring an old approval", () => {
     const store = db([{ id: "a1", created_at: new Date(NOW - 30 * DAY).toISOString(), status: "pending" }]);
     await expireOldApprovals(store as any, "d1", NOW);
     expect(store.writes.map((w) => w.table)).toEqual(["pending_approvals", "publish_actions"]);
+  });
+});
+
+describe("24 hours, enforced when someone approves — not only in the daily run", () => {
+  it("knows past from not past, and never treats an unreadable time as expired", () => {
+    expect(isPastExpiry(new Date(NOW - 25 * HOUR).toISOString(), NOW)).toBe(true);
+    expect(isPastExpiry(new Date(NOW - 23 * HOUR).toISOString(), NOW)).toBe(false);
+    expect(isPastExpiry(undefined, NOW)).toBe(false);
+    expect(isPastExpiry("not a date", NOW)).toBe(false);
+  });
+
+  it("closing one now touches only a PENDING row, and its action goes stale", async () => {
+    const calls: any[] = [];
+    const chain = (table: string): any => {
+      const c: any = {
+        update: (v: any) => (calls.push([table, "update", v.status]), c),
+        eq: (col: string, v: any) => (calls.push([table, "eq", col, v]), c),
+        then: (res: any) => Promise.resolve({ error: null }).then(res),
+      };
+      return c;
+    };
+    const said = await expireApprovalNow({ from: chain }, "a1", NOW);
+    expect(calls).toEqual([
+      ["pending_approvals", "update", "expired"],
+      ["pending_approvals", "eq", "id", "a1"],
+      ["pending_approvals", "eq", "status", "pending"],
+      ["publish_actions", "update", "stale"],
+      ["publish_actions", "eq", "approval_id", "a1"],
+      ["publish_actions", "eq", "status", "awaiting_approval"],
+    ]);
+    expect(said).toMatch(/more than 24 hours old, so it has closed and nothing was done/);
+  });
+
+  const decide = () => code("src/lib/approvals/decide.ts");
+  const guard = 'if (status === "approved" && approval.action_type !== "confirm_dm_payment" && isPastExpiry(approval.created_at)) {';
+
+  it("AN APPROVAL PAST 24 HOURS IS REFUSED BEFORE ANYTHING RUNS", () => {
+    const s = decide();
+    const at = s.indexOf(guard);
+    expect(at).toBeGreaterThan(-1);
+    // After "already decided", before the dispatcher and every branch that acts.
+    expect(at).toBeGreaterThan(s.indexOf('if (approval.status !== "pending") {'));
+    expect(at).toBeLessThan(s.indexOf("const dispatcher = dispatcherFor(approval.action_type);"));
+    expect(at).toBeLessThan(s.indexOf('if (approval?.action_type === "change_campaign_budget") {'));
+    expect(s.slice(at, at + 400)).toMatch(/const said = await expireApprovalNow\(service, String\(id\)\);\s*return NextResponse\.json\(\{ error: said, already: "expired" \}, \{ status: 409 \}\);/);
+  });
+
+  it("A PAYMENT CHECK IS NOT REFUSED (the money can arrive days later), and saying no always works", () => {
+    const s = decide();
+    expect(s).toContain(guard);
+    // Only approving is checked: the guard begins with status === "approved".
+    expect(guard.startsWith('if (status === "approved" &&')).toBe(true);
+  });
+
+  it("the reminder comes before the close, not after it", () => {
+    const s = code("src/lib/automation/staleApprovalDetection.ts");
+    const hours = Number(/const STALE_THRESHOLD_HOURS = (\d+);/.exec(s)?.[1]);
+    expect(hours).toBe(12);
+    expect(hours).toBeLessThan(EXPIRE_AFTER_HOURS);
   });
 });

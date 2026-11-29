@@ -8,10 +8,21 @@ import { emitNotification } from "../notifications/emit";
 import { humanizeActionType } from "../approvalLabels";
 import { formatCurrency } from "../utils";
 
-const STALE_THRESHOLD_HOURS = 48;
+/**
+ * When the owner is reminded. 12 hours since 29 Nov 2026 — halfway to the
+ * 24-hour close below. At 48 it would never fire: the card is gone first.
+ */
+const STALE_THRESHOLD_HOURS = 12;
 
 /**
  * After this long with nobody deciding, the request is closed.
+ *
+ * 24 HOURS, THE FOUNDER'S DECISION OF 29 NOV 2026 (it was fourteen days):
+ * "approval ka matlab hi nahi rahta itne din baad". The daily run closes
+ * what nobody decided, and because it runs once a day, the 24 hours are
+ * ALSO enforced at the moment of approving (lib/approvals/decide.ts): a
+ * card past it closes then and does nothing, so "24 hours" never quietly
+ * means 47.
  *
  * WHY IT NEEDS TO CLOSE AT ALL. Notifying was the whole of this file:
  * after two days the owner was told, and then the row sat pending
@@ -25,7 +36,37 @@ const STALE_THRESHOLD_HOURS = 48;
  * Fourteen days: long enough that a holiday does not lose work, short
  * enough that the queue means something.
  */
-const EXPIRE_AFTER_DAYS = 14;
+export const EXPIRE_AFTER_HOURS = 24;
+
+/** Words for the reason an approval closed. */
+const EXPIRED_REASON = `Nobody decided within ${EXPIRE_AFTER_HOURS} hours, so this closed itself. Ask again and Hawlai will rebuild it against today's figures.`;
+
+/**
+ * Has this approval outlived its window? An unreadable creation time is
+ * NOT treated as expired: closing a live card on a missing value would
+ * refuse something the owner just asked for.
+ */
+export function isPastExpiry(createdAt: unknown, now: number = Date.now()): boolean {
+  const made = new Date(String(createdAt ?? "")).getTime();
+  if (!Number.isFinite(made)) return false;
+  return now - made > EXPIRE_AFTER_HOURS * 60 * 60 * 1000;
+}
+
+/**
+ * Close ONE approval now, because someone tried to approve it too late.
+ * Only a pending row is touched, and its publish action goes stale, the
+ * same pair of writes the daily run makes. Returns the reason to say.
+ */
+export async function expireApprovalNow(supabase: any, approvalId: string, now: number = Date.now()): Promise<string> {
+  const { error } = await supabase
+    .from("pending_approvals")
+    .update({ status: "expired", reviewed_at: new Date(now).toISOString(), rejection_reason: EXPIRED_REASON })
+    .eq("id", approvalId)
+    .eq("status", "pending");
+  if (error) console.error(`[stale-approvals] couldn't expire ${approvalId}: ${error.message}`);
+  await supabase.from("publish_actions").update({ status: "stale", updated_at: new Date(now).toISOString() }).eq("approval_id", approvalId).eq("status", "awaiting_approval");
+  return `This one is more than ${EXPIRE_AFTER_HOURS} hours old, so it has closed and nothing was done. Ask again and I'll rebuild it with today's figures.`;
+}
 
 export async function checkStalePendingApprovals(supabase: any, dealershipId: string) {
   const threshold = new Date(Date.now() - STALE_THRESHOLD_HOURS * 60 * 60 * 1000).toISOString();
@@ -67,7 +108,7 @@ export async function checkStalePendingApprovals(supabase: any, dealershipId: st
  * allow is exactly how propose_page_meta failed on its first insert.
  */
 export async function expireOldApprovals(supabase: any, dealershipId: string, now: number = Date.now()): Promise<number> {
-  const cutoff = new Date(now - EXPIRE_AFTER_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  const cutoff = new Date(now - EXPIRE_AFTER_HOURS * 60 * 60 * 1000).toISOString();
   const { data: old } = await supabase
     .from("pending_approvals")
     .select("id")
@@ -83,7 +124,7 @@ export async function expireOldApprovals(supabase: any, dealershipId: string, no
   // approval is the worse of the two orders to be interrupted in.
   const { error } = await supabase
     .from("pending_approvals")
-    .update({ status: "expired", reviewed_at: new Date(now).toISOString(), rejection_reason: `Nobody decided within ${EXPIRE_AFTER_DAYS} days, so this closed itself. Ask again and Hawlai will rebuild it against today's figures.` })
+    .update({ status: "expired", reviewed_at: new Date(now).toISOString(), rejection_reason: EXPIRED_REASON })
     .in("id", ids);
   if (error) {
     console.error("[stale-approvals] couldn't expire:", error.message);

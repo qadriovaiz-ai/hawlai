@@ -41,6 +41,7 @@ function db(seed: any[] = [], errors: { select?: string; insert?: string } = {})
     from(_table: string) {
       const filters: Record<string, any> = {};
       let contains: any = null;
+      let containsError: string | null = null;
       let pending: any = null;
       const matches = (r: any) =>
         Object.entries(filters).every(([k, v]) => r[k] === v) &&
@@ -59,13 +60,24 @@ function db(seed: any[] = [], errors: { select?: string; insert?: string } = {})
           rows.push(row);
           return { data: [row], error: null };
         }
+        if (containsError) return { data: null, error: { message: containsError } };
         if (errors.select) return { data: null, error: { message: errors.select } };
         return { data: rows.filter(matches), error: null };
       };
       const chain: any = {
         select: () => chain,
         eq(c: string, v: any) { filters[c] = v; return chain; },
-        contains(_c: string, v: any) { contains = v; return chain; },
+        // LIKE THE REAL CLIENT, NOT LIKE THE CODE (29 Nov 2026). supabase-js
+        // sends a JSON STRING as given, and turns an ARRAY into a Postgres
+        // array literal — cs.{[object Object]} — which a jsonb column refuses.
+        // This fake used to take the array as a list of objects, so it agreed
+        // with the bug: every approval's decision row failed live while this
+        // stayed green.
+        contains(_c: string, v: any) {
+          if (Array.isArray(v)) containsError = "invalid input syntax for type json";
+          else contains = typeof v === "string" ? JSON.parse(v) : v;
+          return chain;
+        },
         limit: () => Promise.resolve(apply()),
         insert(v: any) { pending = v; return chain; },
         single: () => { const r = apply(); return Promise.resolve({ data: (r.data as any[] | null)?.[0] ?? null, error: r.error }); },

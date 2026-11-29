@@ -120,6 +120,39 @@ export function cardsForWhatsApp(artifacts: CardArtifact[]): string | null {
 }
 
 /**
+ * The model's reply, minus any line telling the owner how to approve.
+ *
+ * CODES COME ONLY FROM CODE — 29 Nov 2026. The chat's own reply said
+ * 'Approve with "haan 5999f96d"' while the card under it said 380C: the
+ * model had cut the PRICE-CHANGE TASK's id to eight characters, not the
+ * approval's (for the next card it cut the approval's — a different id each
+ * time). Typed back, it matched nothing. The model reads full ids in tool
+ * results and "haan CODE" lines in its own history, and nothing stopped it
+ * writing its own. So when a turn made a card, the card — written by code,
+ * the same as a post's (lib/whatsapp/postPreview) — is the only place a
+ * code or an approve instruction appears.
+ *
+ * A LINE GOES WHEN IT: names a decision word right before something that
+ * looks like a code ("haan 5999f96d", "approve 380C", "code: C783"), or
+ * tells the owner what to send to approve ("Approve with…", "reply haan…").
+ * Everything else stays — the product, the numbers, the question.
+ */
+// THE CODE MUST HOLD A DIGIT: "no added cost" is a sentence, and "added"
+// is five hex letters. Every code seen (380C, C783, 2210, 5999f96d) has one;
+// an all-letter one slipping through leaves a confusing line, never an action.
+const CODE_AFTER_WORD = /\b(?:haan|haa|nahi|nahin|yes|no|ok|approve|approved|reject|code)\b[\s"'*`“”‘’:()-]*(?=[0-9a-f]{0,7}\d)[0-9a-f]{4,8}\b/i;
+// Three orders: "approve with …", "reply … haan", and Hinglish's verb-last
+// "… haan bhejiye" (29 Nov 2026).
+const HOW_TO_DECIDE = /\b(?:approve|reject)\s+(?:it\s+|this\s+|karne\s+ke\s+liye\s+)?(?:with|by\s+(?:replying|typing|sending))\b|\b(?:reply|type|send|bhejo|bhejiye|likho|likhiye)\b[^\n]{0,40}["'*“”]?\b(?:haan|nahi)\b|\b(?:haan|nahi)\b["'*“”]?\s+(?:bhejo|bhejiye|bhej\s+do|likho|likhiye|likh\s+do|type\s+karo|reply\s+karo)\b/i;
+
+export function withoutApprovalInstructions(reply: string): string {
+  const kept = String(reply ?? "")
+    .split("\n")
+    .filter((line) => !CODE_AFTER_WORD.test(line) && !HOW_TO_DECIDE.test(line));
+  return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/**
  * What the owner's message is asking for.
  *
  * DELIBERATELY NARROW. Anything that is not plainly an approval
