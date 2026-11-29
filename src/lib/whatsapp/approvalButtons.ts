@@ -46,6 +46,8 @@ export type ApprovalRow = {
   action_details: unknown;
   status: string;
   whatsapp_message_id?: string | null;
+  /** Why it closed, when it did — said back to a tap on it. */
+  rejection_reason?: string | null;
 };
 
 /** JSON with keys in a fixed order, so the same content always hashes the same. */
@@ -158,7 +160,12 @@ export function checkTap(
     return {
       ok: false,
       reason: "decided",
-      said: row.status === "approved" ? `${code} was already approved, so nothing was done again.` : `${code} is already ${row.status}, so nothing was done.`,
+      said:
+        row.status === "approved"
+          ? `${code} was already approved, so nothing was done again.`
+          : /^Replaced by a newer request/.test(String(row.rejection_reason ?? ""))
+            ? `${code} isn't waiting any more: ${row.rejection_reason}`
+            : `${code} is already ${row.status}, so nothing was done.`,
       resend: false,
     };
   }

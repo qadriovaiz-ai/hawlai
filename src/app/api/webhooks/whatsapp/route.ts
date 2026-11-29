@@ -419,7 +419,7 @@ async function handleOneTap(phone: string, payload: string, supabase: ReturnType
 // APPROVAL CARDS WITH BUTTONS — 29 Nov 2026 (lib/whatsapp/approvalButtons)
 // ─────────────────────────────────────────────────────────────────────
 
-const APPROVAL_COLUMNS = "id, dealership_id, action_type, amount, action_details, status, whatsapp_message_id";
+const APPROVAL_COLUMNS = "id, dealership_id, action_type, amount, action_details, status, whatsapp_message_id, rejection_reason";
 
 /**
  * Send one approval's card with buttons, and store the id Meta gives the

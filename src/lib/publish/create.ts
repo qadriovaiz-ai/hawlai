@@ -420,5 +420,83 @@ export async function createPublishAction(
   }
 
   publishLog("create.awaiting_approval", { action: draft.id, approval: approval.id, summary: preview.preview.summary, warnings: preview.preview.warnings.length });
+  await retireOlderRequests(supabase, draft, String(approval.id));
   return { ok: true, actionId: draft.id, preview: preview.preview, approvalId: approval.id };
+}
+
+/** The fields a request changes, as one comparable value: "price", "price,stock". */
+export function changedFields(requested: unknown): string {
+  return Object.keys((requested ?? {}) as Record<string, unknown>).sort().join(",");
+}
+
+/**
+ * A newer request for the same change closes the older one that is still
+ * waiting — the founder's decision, 29 Nov 2026.
+ *
+ * THE GAP. The lookup above finds an earlier request only by its intent
+ * key, and the key includes the VALUE asked for. "Lavender ₹649" and then
+ * "Lavender ₹699" are different keys, so both cards (C783, CE71) stayed
+ * waiting and the owner had to reject the first by hand. Approving the
+ * older one would have applied a price he had already changed his mind
+ * about.
+ *
+ * "THE SAME CHANGE" MEANS: same business, same platform, same kind of
+ * action, same target (the product or page), and the SAME FIELDS. A new
+ * price card replaces an older PRICE card for that product — never its
+ * stock card, its photo card, or a card for another product.
+ *
+ * ONLY WHAT NOBODY HAS DECIDED. The approval is closed only while it is
+ * still 'pending', and its action only while undecided; anything approved,
+ * rejected, running or done is left exactly as it is, whoever decided it.
+ * Closed as 'expired' with the reason, like the 24-hour close — it was
+ * overtaken, not refused.
+ *
+ * AFTER THE NEW CARD EXISTS, AND NEVER ITS FAILURE. If this cannot run,
+ * the old card stays waiting (as before) and the new one still stands:
+ * the owner loses nothing, and the 24-hour close still applies to both.
+ */
+export async function retireOlderRequests(supabase: any, fresh: Row, freshApprovalId: string): Promise<void> {
+  try {
+    const { data: siblings, error } = await supabase
+      .from("publish_actions")
+      .select("id, approval_id, requested_changes, status")
+      .eq("dealership_id", fresh.dealership_id)
+      .eq("platform", fresh.platform)
+      .eq("action_key", fresh.action_key)
+      .eq("target_ref", fresh.target_ref);
+    if (error) {
+      publishError("create.retire_read_failed", { action: fresh.id, detail: error.message });
+      return;
+    }
+    const fields = changedFields(fresh.requested_changes);
+    const older = (siblings ?? []).filter(
+      (r: Row) => r.id !== fresh.id && r.approval_id && UNDECIDED.includes(r.status) && changedFields(r.requested_changes) === fields
+    );
+    const code = String(freshApprovalId).replace(/-/g, "").slice(0, 4).toUpperCase();
+    const at = new Date().toISOString();
+    for (const r of older) {
+      // The approval first: while it is 'pending' the executor can still
+      // be handed it. Only a still-pending one is touched.
+      const { data: closed, error: approvalError } = await supabase
+        .from("pending_approvals")
+        .update({
+          status: "expired",
+          reviewed_at: at,
+          rejection_reason: `Replaced by a newer request (${code}) for the same change, so this closed itself. Nothing was done.`,
+        })
+        .eq("id", r.approval_id)
+        .eq("status", "pending")
+        .select("id");
+      if (approvalError) {
+        publishError("create.retire_failed", { action: r.id, approval: r.approval_id, detail: approvalError.message });
+        continue;
+      }
+      // Decided in the meantime (approved, rejected): not ours to close.
+      if (!Array.isArray(closed) || closed.length === 0) continue;
+      await supabase.from("publish_actions").update({ status: "stale", updated_at: at }).eq("id", r.id).in("status", UNDECIDED);
+      publishLog("create.replaced", { action: r.id, approval: r.approval_id, by: freshApprovalId });
+    }
+  } catch (err: any) {
+    publishError("create.retire_failed", { action: fresh.id, detail: String(err?.message ?? err) });
+  }
 }
