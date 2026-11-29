@@ -30,6 +30,10 @@ export type PostPreview = {
   /** Sent instead when the photo couldn't be: no code, because the owner
    *  would be approving a picture they never saw. */
   textIfPhotoFails: string;
+  /** The post's approval, when it has one — its card can then carry buttons. */
+  approvalId?: string | null;
+  /** What a button card shows: the post and where it goes, without the typed-reply line. */
+  buttonText?: string | null;
 };
 
 const NAME = { instagram: "Instagram", facebook: "Facebook" } as const;
@@ -56,6 +60,12 @@ export function postPreviews(artifacts: PostArtifact[]): PostPreview[] {
         imageUrl: card.imageUrl,
         text: `${post}\n\n• ${code}: ${card.line}\n\nReply "haan ${code}" to post it publicly right away, or "nahi ${code}" to drop it. Nothing is posted until you do.`,
         textIfPhotoFails: noCode("Its photo couldn't be sent here, and you should see the photo before approving it. Ask me to make the post again."),
+        approvalId: card.id,
+        buttonText: `${post}
+
+${code}: ${card.line}
+
+Nothing is posted until you tap.`,
       },
     ];
   });
@@ -84,20 +94,32 @@ export function replyBesidePosts(reply: string, toolsUsed: string[], artifacts: 
 /** Send each preview, photo first. Returns exactly what was said, for the chat's memory. */
 export async function sendPostPreviews(
   previews: PostPreview[],
-  send: { text: (said: string) => Promise<unknown>; image: (url: string) => Promise<unknown> }
+  send: {
+    text: (said: string) => Promise<unknown>;
+    image: (url: string) => Promise<unknown>;
+    /** Sends the post as a card with buttons; false when it couldn't (the text is sent instead). */
+    buttons?: (preview: PostPreview) => Promise<boolean>;
+  }
 ): Promise<string[]> {
   const said: string[] = [];
   for (const p of previews) {
     let text = p.text;
+    let photoShown = true;
     if (p.imageUrl) {
       try {
         await send.image(p.imageUrl);
       } catch (err: any) {
         console.error(`[whatsapp] a post's photo couldn't be sent, so its code was held back: ${err?.message ?? err}`);
         text = p.textIfPhotoFails;
+        photoShown = false;
       }
     }
-    await send.text(text);
+    // BUTTONS ONLY WHEN THE PHOTO WAS SEEN — the same rule as the code: a
+    // post is never approvable from a message that left its picture out.
+    // REMEMBERED AS THE TYPED VERSION either way, so the chat's memory and a
+    // typed "haan CODE" still know which code this card had.
+    const tapped = photoShown && p.approvalId && send.buttons ? await send.buttons(p).catch(() => false) : false;
+    if (!tapped) await send.text(text);
     said.push(text);
   }
   return said;

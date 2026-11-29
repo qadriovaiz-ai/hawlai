@@ -107,7 +107,7 @@ describe("a failure is never silent again", () => {
 
   it("every logger names itself, so the Vercel line says which one broke", () => {
     const src = readFileSync("src/lib/usage/logUsage.ts", "utf8");
-    for (const name of ["claude", "web search", "vapi", "gemini image", "veo video", "elevenlabs", "perplexity"]) {
+    for (const name of ["claude", "web search", "vapi", "gemini image", "gemini audio", "veo video", "elevenlabs", "perplexity"]) {
       expect(src, name).toContain(`logFailed("${name}", err)`);
     }
     // No bare swallow left anywhere in the logger.
@@ -120,7 +120,8 @@ describe("where the write goes, and where it can't go", () => {
 
   it("writes through the SERVICE role, so RLS cannot reject it", () => {
     expect(src).toContain("createServiceClient");
-    expect(src.match(/usageClient\(supabase\)\.from\("api_usage_logs"\)/g) ?? []).toHaveLength(7);
+    // 8 since 29 Nov 2026: the voice-note logger (logGeminiAudioUsage).
+    expect(src.match(/usageClient\(supabase\)\.from\("api_usage_logs"\)/g) ?? []).toHaveLength(8);
   });
 
   it("RLS STAYS READ-ONLY — no INSERT policy is added, because the anon key ships to browsers", () => {

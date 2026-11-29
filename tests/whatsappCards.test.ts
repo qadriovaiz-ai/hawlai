@@ -45,8 +45,22 @@ describe("the card, as WhatsApp can show it", () => {
   it("THE WEBHOOK SENDS THEM AFTER THE CHAT'S REPLY — read with comments stripped", () => {
     // Since the DD23 fix (28 Nov 2026) the cards are computed first, so the
     // chat's history remembers them with the reply — then both are sent.
+    //
+    // ANCHOR UPDATED 29 Nov 2026, same property: the founder's spec made
+    // the cards go out WITH BUTTONS when they can, and as these typed codes
+    // when they can't. Still after the reply, and the typed text is still
+    // what is sent whenever the buttons are not.
     expect(code("src/app/api/webhooks/whatsapp/route.ts")).toMatch(
-      /const cards = cardsForWhatsApp\(result\.artifacts as any\[\]\);[\s\S]*?await sendWhatsAppText\(phone, result\.reply\);\s*if \(cards\) await sendWhatsAppText\(phone, cards\);/
+      /const cards = cardsForWhatsApp\(result\.artifacts as any\[\]\);[\s\S]*?await sendWhatsAppText\(phone, result\.reply\);\s*if \(cards && !\(await sendCardsWithButtons\(phone, supabase, result\.artifacts as any\[\]\)\)\) await sendWhatsAppText\(phone, cards\);/
     );
+    // AND NOTHING BEFORE IT (added 29 Nov 2026 — a mutation sending the
+    // typed cards ahead of the reply passed the match above, which only
+    // looks for the send after it).
+    const src = code("src/app/api/webhooks/whatsapp/route.ts");
+    const from = src.indexOf("const cards = cardsForWhatsApp(result.artifacts as any[]);");
+    const reply = src.indexOf("await sendWhatsAppText(phone, result.reply);", from);
+    expect(from).toBeGreaterThan(-1);
+    expect(reply).toBeGreaterThan(from);
+    expect(src.slice(from, reply)).not.toMatch(/sendWhatsAppText\(phone, cards\)|sendCardsWithButtons\(/);
   });
 });

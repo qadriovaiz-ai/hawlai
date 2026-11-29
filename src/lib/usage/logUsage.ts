@@ -3,7 +3,7 @@
 // that reached it would now fail the build rather than the page.
 import "server-only";
 import { createServiceClient } from "../supabase/service";
-import { costOfClaudeCallInr, costOfWebSearchesInr, costOfVapiCallInr, costOfGeminiImageInr, costOfVeoVideoInr, costOfElevenLabsInr, costOfPerplexityCallInr } from "./pricing";
+import { costOfClaudeCallInr, costOfWebSearchesInr, costOfVapiCallInr, costOfGeminiImageInr, costOfGeminiAudioInr, costOfVeoVideoInr, costOfElevenLabsInr, costOfPerplexityCallInr } from "./pricing";
 import { CLAUDE_MODELS } from "../models";
 
 // Single place every real usage log gets written from — keeps the
@@ -142,6 +142,22 @@ export async function logGeminiImageUsage(supabase: any, dealershipId: string, o
     });
   } catch (err) {
     logFailed("gemini image", err);
+  }
+}
+
+/** A voice note read by Gemini (WhatsApp, 29 Nov 2026). Logged whether or not the words were clear: the call was paid for either way. */
+export async function logGeminiAudioUsage(supabase: any, dealershipId: string, operation: string, inputTokens: number, outputTokens: number) {
+  try {
+    await usageClient(supabase).from("api_usage_logs").insert({
+      dealership_id: dealershipId,
+      service: "gemini",
+      operation,
+      input_tokens: inputTokens,
+      output_tokens: outputTokens,
+      cost_inr: costOfGeminiAudioInr(inputTokens, outputTokens),
+    });
+  } catch (err) {
+    logFailed("gemini audio", err);
   }
 }
 

@@ -198,20 +198,97 @@ export const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
  * anything that isn't a JPG, PNG or WEBP under 5MB. UNVERIFIED against
  * the live API: written from Meta's documented media endpoints.
  */
-export async function downloadWhatsAppMedia(mediaId: string): Promise<{ bytes: Buffer; mimeType: string }> {
-  if (!/^\d{5,30}$/.test(String(mediaId ?? ""))) throw new Error("That photo couldn't be identified.");
+/**
+ * The audio a voice note may be — 29 Nov 2026. Meta's own list of
+ * supported audio types, and its 16MB audio cap, which is separate from
+ * (and larger than) the photo cap above. A voice note arrives as
+ * "audio/ogg; codecs=opus": THE CODEC PARAMETER IS WHY these are matched
+ * on the base type, never by comparing the whole string, or every real
+ * voice note would be refused.
+ */
+export const AUDIO_MEDIA_TYPES = ["audio/ogg", "audio/opus", "audio/aac", "audio/amr", "audio/mpeg", "audio/mp4"];
+export const MAX_AUDIO_BYTES = 16 * 1024 * 1024;
+
+/** The base type of a MIME string: "audio/ogg; codecs=opus" → "audio/ogg". */
+export function baseMimeType(mime: unknown): string {
+  return String(mime ?? "").split(";")[0].trim().toLowerCase();
+}
+
+/**
+ * A file someone sent the business's WhatsApp number: a PHOTO (W1, 28 Nov
+ * 2026) or, since 29 Nov 2026, a VOICE NOTE. Each kind keeps its own types
+ * and its own cap — asking for a photo never accepts audio, and the reverse.
+ */
+export async function downloadWhatsAppMedia(mediaId: string, kind: "photo" | "audio" = "photo"): Promise<{ bytes: Buffer; mimeType: string }> {
+  const noun = kind === "audio" ? "voice note" : "photo";
+  if (!/^\d{5,30}$/.test(String(mediaId ?? ""))) throw new Error(`That ${noun} couldn't be identified.`);
+  const types = kind === "audio" ? AUDIO_MEDIA_TYPES : MEDIA_TYPES;
+  const cap = kind === "audio" ? MAX_AUDIO_BYTES : MAX_MEDIA_BYTES;
+  const tooBig = kind === "audio" ? "The voice note is over 16MB." : "The photo is over 5MB.";
   const { accessToken } = getConfig();
   const meta = await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${mediaId}`, { headers: { Authorization: `Bearer ${accessToken}` } });
   const info = await meta.json().catch(() => null);
-  if (!meta.ok || typeof info?.url !== "string") throw new Error("WhatsApp didn't give the photo.");
-  const mimeType = String(info.mime_type ?? "").split(";")[0].trim();
-  if (!MEDIA_TYPES.includes(mimeType)) throw new Error("Only JPG, PNG or WEBP photos can be used.");
-  if (Number(info.file_size) > MAX_MEDIA_BYTES) throw new Error("The photo is over 5MB.");
+  if (!meta.ok || typeof info?.url !== "string") throw new Error(`WhatsApp didn't give the ${noun}.`);
+  const mimeType = baseMimeType(info.mime_type);
+  if (!types.includes(mimeType)) throw new Error(kind === "audio" ? "That audio format can't be read." : "Only JPG, PNG or WEBP photos can be used.");
+  if (Number(info.file_size) > cap) throw new Error(tooBig);
   const file = await fetch(info.url, { headers: { Authorization: `Bearer ${accessToken}` } });
-  if (!file.ok) throw new Error("The photo couldn't be downloaded.");
+  if (!file.ok) throw new Error(`The ${noun} couldn't be downloaded.`);
   const bytes = Buffer.from(await file.arrayBuffer());
-  if (bytes.length > MAX_MEDIA_BYTES) throw new Error("The photo is over 5MB.");
+  if (bytes.length > cap) throw new Error(tooBig);
   return { bytes, mimeType };
+}
+
+/** Meta's limits on a reply-button message (Cloud API, interactive "button"). */
+export const BUTTON_LIMITS = { buttons: 3, title: 20, id: 256, body: 1024, footer: 60 } as const;
+
+export type ReplyButtons = {
+  body: string;
+  footer?: string;
+  buttons: { id: string; title: string }[];
+};
+
+/**
+ * Reply buttons — an approval card the owner can tap (29 Nov 2026).
+ *
+ * ONLY INSIDE THE 24-HOUR WINDOW, like every free-form send: it is only
+ * ever a reply to the owner's own message. Outside it Meta needs a
+ * template; nothing sends one for approvals (H3, 24 Nov 2026).
+ *
+ * LIMITS ARE CHECKED HERE, BEFORE SENDING. Meta refuses an over-long title
+ * or body with a 400 that names a parameter path, and a card that silently
+ * failed would leave the owner with nothing to answer. The caller falls
+ * back to the typed code when this throws.
+ *
+ * RETURNS META'S OWN ID FOR THE MESSAGE. A tap comes back carrying it as
+ * `context.id`, which is what ties the tap to this exact card.
+ */
+export async function sendWhatsAppButtons(destination: string, card: ReplyButtons): Promise<{ messageId: string }> {
+  const buttons = card.buttons ?? [];
+  if (!buttons.length || buttons.length > BUTTON_LIMITS.buttons) throw new Error(`A WhatsApp card needs 1-${BUTTON_LIMITS.buttons} buttons.`);
+  for (const b of buttons) {
+    if (!b.title || b.title.length > BUTTON_LIMITS.title) throw new Error(`A WhatsApp button title must be 1-${BUTTON_LIMITS.title} characters.`);
+    if (!b.id || b.id.length > BUTTON_LIMITS.id) throw new Error(`A WhatsApp button id must be 1-${BUTTON_LIMITS.id} characters.`);
+  }
+  if (!card.body?.trim() || card.body.length > BUTTON_LIMITS.body) throw new Error(`A WhatsApp card's text must be 1-${BUTTON_LIMITS.body} characters.`);
+  if (card.footer && card.footer.length > BUTTON_LIMITS.footer) throw new Error(`A WhatsApp card's footer must be at most ${BUTTON_LIMITS.footer} characters.`);
+
+  const sent = await post({
+    to: destination,
+    type: "interactive",
+    interactive: {
+      type: "button",
+      body: { text: card.body },
+      ...(card.footer ? { footer: { text: card.footer } } : {}),
+      action: { buttons: buttons.map((b) => ({ type: "reply", reply: { id: b.id, title: b.title } })) },
+    },
+  });
+  const messageId = sent?.messages?.[0]?.id;
+  // NO ID, NO CARD. Without it a tap can never be matched to this message,
+  // so every tap on it would be refused; saying "sent" would be untrue in
+  // the way that matters.
+  if (typeof messageId !== "string" || !messageId) throw new Error("Meta sent the card but gave no message id, so its buttons couldn't be trusted.");
+  return { messageId };
 }
 
 export async function sendWhatsAppImage(destination: string, imageUrl: string, caption?: string) {

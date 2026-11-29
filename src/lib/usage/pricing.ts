@@ -41,6 +41,17 @@ export const PRICING = {
     perImageUsd: 0.039,
   },
 
+  // Gemini 2.5 Flash reading a WhatsApp voice note (29 Nov 2026). Billed
+  // per token: AUDIO input at $1.00/million (Google prices audio input
+  // above text), text output at $2.50/million. Checked 29 Nov 2026 against
+  // Google's pricing page as quoted by search results, one of which listed
+  // $0.30 for all inputs — the higher figure is kept, so the log never
+  // undercounts. Tokens come from the response's own usageMetadata.
+  geminiAudio: {
+    inputPerMillionUsd: 1.0,
+    outputPerMillionUsd: 2.5,
+  },
+
   // Veo 3.1, standard tier, 720p/1080p — $0.40/second. This app's Veo
   // calls don't set an explicit duration, so Veo generates its default
   // clip length (8s, same fixed length Runway's adapter requests too).
@@ -143,6 +154,12 @@ export function costOfCallingOverageInr(extraMinutes: number, marginInrPerMinute
 
 export function costOfGeminiImageInr(imageCount: number = 1): number {
   const usd = imageCount * PRICING.geminiImage.perImageUsd;
+  return Math.round(usd * PRICING.usdToInr * 10000) / 10000;
+}
+
+export function costOfGeminiAudioInr(inputTokens: number, outputTokens: number): number {
+  const rate = PRICING.geminiAudio;
+  const usd = (Math.max(0, inputTokens) / 1_000_000) * rate.inputPerMillionUsd + (Math.max(0, outputTokens) / 1_000_000) * rate.outputPerMillionUsd;
   return Math.round(usd * PRICING.usdToInr * 10000) / 10000;
 }
 

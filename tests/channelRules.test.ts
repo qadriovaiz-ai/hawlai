@@ -227,9 +227,12 @@ describe("WhatsApp stays tap-to-send", () => {
     const senders = all
       .map((f) => ({
         path: f.path,
-        text: f.text.replace(/export\s+(?:async\s+)?function\s+sendWhatsApp(?:Text|Image)\s*\(/g, "«declaration»("),
+        // `Buttons` ADDED 29 Nov 2026 with the approval card's reply
+        // buttons: this regex names senders by hand, so a third one is
+        // invisible to it unless it is named here (the H3-c hole).
+        text: f.text.replace(/export\s+(?:async\s+)?function\s+sendWhatsApp(?:Text|Image|Buttons)\s*\(/g, "«declaration»("),
       }))
-      .filter((f) => /\bsendWhatsApp(?:Text|Image)\s*\(/.test(f.text))
+      .filter((f) => /\bsendWhatsApp(?:Text|Image|Buttons)\s*\(/.test(f.text))
       .map((f) => f.path);
     expect(senders).toEqual(["app/api/webhooks/whatsapp/route.ts"]);
   });

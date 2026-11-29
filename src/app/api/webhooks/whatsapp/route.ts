@@ -1,12 +1,15 @@
 import { createServiceClient } from "@/lib/supabase/service";
-import { sendWhatsAppText, sendWhatsAppImage, activeProvider, type WhatsAppProvider } from "@/lib/whatsapp/client";
+import { sendWhatsAppText, sendWhatsAppImage, sendWhatsAppButtons, activeProvider, type WhatsAppProvider } from "@/lib/whatsapp/client";
 import { readInbound } from "@/lib/whatsapp/inbound";
 import { runMasterBrainChat } from "@/lib/agents/masterBrainV2";
 import { checkAndRecordMessageUsage } from "@/lib/usage/messageLimits";
 import { getDealershipPlanLimits, hasFeature } from "@/lib/plans";
 import { applyApprovalDecision } from "@/lib/approvals/decide";
-import { describeApproval, cardsForWhatsApp } from "@/lib/whatsapp/approvalReply";
-import { postPreviews, replyBesidePosts, sendPostPreviews } from "@/lib/whatsapp/postPreview";
+import { describeApproval, cardsForWhatsApp, approvalCode } from "@/lib/whatsapp/approvalReply";
+import { approvalCard, postCard, cardTextFromRow, checkTap, parseApprovalTap, readInteractiveTaps, tapAsTyped, storeCardMessageId, type ApprovalRow, type InteractiveTap } from "@/lib/whatsapp/approvalButtons";
+import { readVoiceMessages, voiceNeedsCode, heardLine, needsEcho, FORWARDED_AUDIO, UNCLEAR_VOICE, type VoiceMessage } from "@/lib/whatsapp/voiceNote";
+import { transcribeVoiceNote } from "@/lib/ai/transcribe";
+import { postPreviews, replyBesidePosts, sendPostPreviews, type PostPreview } from "@/lib/whatsapp/postPreview";
 import { parseDecision, resolvePending, cannotTell, isDecisionHere, wasJustShown, type Pending } from "@/lib/whatsapp/pendingReply";
 import { pendingSuggestionRows, applySuggestionDecision } from "@/lib/whatsapp/suggestionReply";
 import { pendingSuggestions } from "@/lib/onboarding/suggestions";
@@ -48,7 +51,16 @@ export const maxDuration = 300; // Master Chat's tool loop can take a while, sam
  * expected, and nothing in this file is covered by a test that
  * executes it.
  */
-async function handleOneMessage(phone: string, text: string, supabase: ReturnType<typeof createServiceClient>): Promise<void> {
+/**
+ * How a message reached handleOneMessage, when it wasn't typed.
+ *
+ * `isVoice`: the words are a transcript (voice rules a and b apply). A tap
+ * needs no flag: it arrives as the "haan 3A4F" it stands for, and is
+ * remembered as that.
+ */
+type Arrival = { isVoice?: boolean };
+
+async function handleOneMessage(phone: string, text: string, supabase: ReturnType<typeof createServiceClient>, opts: Arrival = {}): Promise<void> {
   try {
     // ---------- Verification flow ----------
     if (text.toUpperCase() === "CONNECT") {
@@ -116,6 +128,21 @@ async function handleOneMessage(phone: string, text: string, supabase: ReturnTyp
     // anything that is not plainly a short approval instruction falls
     // through to the chat exactly as before, so an ordinary message
     // containing "no" is still an ordinary message.
+    // VOICE RULE (a), 29 Nov 2026: by voice, a bare yes/no that would have
+    // decided the card just shown asks for its code instead. Checked BEFORE
+    // the typed decision path, so that path never sees one.
+    if (opts.isVoice) {
+      const needCode = voiceNeedsCode(text, await lastSaidInWhatsAppChat(supabase, phone));
+      if (needCode) {
+        await sendWhatsAppText(phone, needCode);
+        await rememberInWhatsAppChat(supabase, dealership.id, phone, [
+          { role: "user", content: text },
+          { role: "assistant", content: needCode },
+        ]);
+        return;
+      }
+    }
+
     const reply = parseDecision(text);
     // A YES WITHOUT A CODE IS A DECISION ONLY IF WE JUST ASKED FOR ONE
     // (29 Nov 2026). "Ha ready hu", answering the chat's own question, was
@@ -204,6 +231,10 @@ async function handleOneMessage(phone: string, text: string, supabase: ReturnTyp
         return;
       }
 
+      // VOICE RULE (b): what was heard is said back before money or a
+      // high-risk action is decided — even though the code matched.
+      if (opts.isVoice && needsEcho(approval)) await tell(heardLine(text));
+
       // THE OWNER'S OWN auth.users ID, which is truthful: he really is
       // the one deciding. `label` is what the audit trail records, and
       // it says whatsapp — so nothing later claims a button was pressed
@@ -280,15 +311,23 @@ ${result.produced.note}` : ""}`
     // photo, the exact words, then the code, or the exact reason there is
     // no code. See lib/whatsapp/postPreview.
     const previews = postPreviews(result.artifacts as any[]);
+    // VOICE RULE (b) for cards made from a voice note: the owner sees what
+    // was heard ABOVE the card, before deciding. Said for every voice turn
+    // that made a card, not only the risky ones — it costs one line, and the
+    // card's own risk isn't on the artifact to check.
+    if (opts.isVoice && (previews.length || cardsForWhatsApp(result.artifacts as any[]))) {
+      await sendWhatsAppText(phone, heardLine(text));
+    }
     if (previews.length) {
       const beside = replyBesidePosts(result.reply, result.toolsUsed, result.artifacts as any[], previews);
       if (beside) await sendWhatsAppText(phone, beside);
       const shown = await sendPostPreviews(previews, {
         text: (said) => sendWhatsAppText(phone, said),
         image: (url) => sendWhatsAppImage(phone, url, "The photo for this post"),
+        buttons: (preview) => sendPostButtons(phone, supabase, preview),
       });
       const otherCards = cardsForWhatsApp(result.artifacts as any[]);
-      if (otherCards) await sendWhatsAppText(phone, otherCards);
+      if (otherCards && !(await sendCardsWithButtons(phone, supabase, result.artifacts as any[]))) await sendWhatsAppText(phone, otherCards);
       for (const artifact of result.artifacts) {
         if (artifact.type === "image" && artifact.url) await sendWhatsAppImage(phone, artifact.url, artifact.label);
       }
@@ -309,7 +348,9 @@ ${result.produced.note}` : ""}`
     await supabase.from("whatsapp_chat_sessions").upsert({ dealership_id: dealership.id, phone_number: phone, history: newHistory, updated_at: new Date().toISOString() }, { onConflict: "phone_number" });
 
     await sendWhatsAppText(phone, result.reply);
-    if (cards) await sendWhatsAppText(phone, cards);
+    // Buttons when every card could be sent with them; otherwise the typed
+    // codes, for all of them. The memory above keeps the typed version.
+    if (cards && !(await sendCardsWithButtons(phone, supabase, result.artifacts as any[]))) await sendWhatsAppText(phone, cards);
     for (const artifact of result.artifacts) {
       if (artifact.type === "image" && artifact.url) await sendWhatsAppImage(phone, artifact.url, artifact.label);
     }
@@ -363,6 +404,180 @@ async function handleOneTap(phone: string, payload: string, supabase: ReturnType
   } catch (err: any) {
     console.error("[whatsapp] button tap failed:", err?.message ?? err);
     try { await sendWhatsAppText(phone, "Something went wrong confirming that — open the Orders tab in Hawlai to check the order."); } catch {}
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// APPROVAL CARDS WITH BUTTONS — 29 Nov 2026 (lib/whatsapp/approvalButtons)
+// ─────────────────────────────────────────────────────────────────────
+
+const APPROVAL_COLUMNS = "id, dealership_id, action_type, amount, action_details, status, whatsapp_message_id";
+
+/**
+ * Send one approval's card with buttons, and store the id Meta gives the
+ * message so only a tap on THIS message counts. False when the buttons
+ * couldn't go (Gupshup, the column not there yet, a refused send): the
+ * caller sends the typed code instead, so the owner always has a way to answer.
+ */
+async function sendApprovalButtons(
+  phone: string,
+  supabase: ReturnType<typeof createServiceClient>,
+  approvalId: string,
+  build: (row: ApprovalRow) => ReturnType<typeof approvalCard> | null
+): Promise<boolean> {
+  try {
+    const { data: row, error } = await supabase.from("pending_approvals").select(APPROVAL_COLUMNS).eq("id", approvalId).maybeSingle();
+    if (error || !row || (row as any).status !== "pending") return false;
+    // THE PROBE. Clearing the stored id first does two things: it fails
+    // before migration 252 has run (so no card is sent whose taps would all
+    // be refused), and it retires any older card for this approval at once.
+    const probe = await storeCardMessageId(supabase, approvalId, null);
+    if (probe) return false;
+    const card = build(row as ApprovalRow);
+    if (!card) return false;
+    const { messageId } = await sendWhatsAppButtons(phone, card);
+    const stored = await storeCardMessageId(supabase, approvalId, messageId);
+    // Sent but not stored: its taps will be refused (closed, not open), and
+    // its footer still carries the code — so it still counts as shown.
+    if (stored) console.error(`[whatsapp] card ${approvalCode(approvalId)} was sent but its message id couldn't be saved; its buttons will be refused: ${stored}`);
+    return true;
+  } catch (err: any) {
+    console.error(`[whatsapp] buttons for ${approvalCode(approvalId)} couldn't be sent, so the typed code is used: ${err?.message ?? err}`);
+    return false;
+  }
+}
+
+/** Every approval card in a turn with buttons — all of them, or false and the caller sends the typed list. */
+async function sendCardsWithButtons(phone: string, supabase: ReturnType<typeof createServiceClient>, artifacts: any[]): Promise<boolean> {
+  const cards = (artifacts ?? []).filter((a) => a?.approval?.id);
+  if (!cards.length) return false;
+  let all = true;
+  for (const a of cards) {
+    const what = String(a.cardLine || a.confirm || a.label || "the change above").replace(/\s+/g, " ").trim();
+    const sent = await sendApprovalButtons(phone, supabase, String(a.approval.id), (row) => approvalCard(row, what));
+    if (!sent) all = false;
+  }
+  return all;
+}
+
+/** A social post's card with buttons; false sends the typed version instead. */
+async function sendPostButtons(phone: string, supabase: ReturnType<typeof createServiceClient>, preview: PostPreview): Promise<boolean> {
+  const text = preview.buttonText;
+  if (!preview.approvalId || !text) return false;
+  return sendApprovalButtons(phone, supabase, preview.approvalId, (row) => postCard(row, text));
+}
+
+/**
+ * One tap on an approval card's button.
+ *
+ * ONLY THE BUSINESS'S OWN VERIFIED NUMBER, the same lookup a typed message
+ * gets; anyone else's tap is ignored. Then BOTH binding checks (the message,
+ * the content) against the row read fresh. Only then is the tap turned into
+ * the typed reply it stands for and handed to handleOneMessage — the same
+ * pool, the same resolver, the same applyApprovalDecision as "haan 3A4F",
+ * with that path's own plan and authority checks unchanged.
+ */
+async function handleOneApprovalTap(tap: InteractiveTap, supabase: ReturnType<typeof createServiceClient>): Promise<void> {
+  try {
+    const parsed = parseApprovalTap(tap.payload);
+    if (!parsed) return;
+    const { data: dealership } = await supabase
+      .from("dealerships")
+      .select("id, owner_id")
+      .eq("owner_whatsapp_number", tap.phone)
+      .eq("owner_whatsapp_verified", true)
+      .maybeSingle();
+    if (!dealership) {
+      console.error("[whatsapp] an approval tap from a number that isn't a verified owner was ignored");
+      return;
+    }
+    const tapped = `[Tapped "${tap.title}" on the ${approvalCode(parsed.approvalId)} card]`;
+    const say = async (said: string) => {
+      await sendWhatsAppText(tap.phone, said);
+      await rememberInWhatsAppChat(supabase, dealership.id, tap.phone, [
+        { role: "user", content: tapped },
+        { role: "assistant", content: said },
+      ]);
+    };
+
+    const { data: row } = await supabase.from("pending_approvals").select(APPROVAL_COLUMNS).eq("id", parsed.approvalId).maybeSingle();
+    const check = checkTap((row as ApprovalRow | null) ?? null, { dealershipId: String(dealership.id), contextId: tap.contextId, digest: parsed.digest });
+    if (!check.ok) {
+      await say(check.said);
+      if (check.resend && row) {
+        const fresh = row as ApprovalRow;
+        const resent = await sendApprovalButtons(tap.phone, supabase, fresh.id, (r) => approvalCard(r, cardTextFromRow(r)));
+        const typed = cardsForWhatsApp([{ approval: { id: fresh.id }, cardLine: cardTextFromRow(fresh) }]);
+        if (!resent && typed) await sendWhatsAppText(tap.phone, typed);
+      }
+      return;
+    }
+
+    if (parsed.choice === "info") {
+      const site = process.env.NEXT_PUBLIC_SITE_URL ?? "https://hawlai.online";
+      const code = approvalCode(parsed.approvalId);
+      await say(`The full details of ${code} are on your Approvals page: ${site}/dashboard/approvals\n\nYou can still decide here: tap Approve or Reject on the card, or reply "haan ${code}".`);
+      return;
+    }
+
+    await handleOneMessage(tap.phone, tapAsTyped(parsed.choice, parsed.approvalId), supabase);
+  } catch (err: any) {
+    console.error("[whatsapp] approval tap failed:", err?.message ?? err);
+    try { await sendWhatsAppText(tap.phone, 'Something went wrong with that tap, so nothing was done. Reply with the card\'s code instead, like "haan CODE".'); } catch {}
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────
+// VOICE NOTES — 29 Nov 2026 (lib/whatsapp/voiceNote, lib/ai/transcribe)
+// ─────────────────────────────────────────────────────────────────────
+
+/**
+ * A voice note from the business's own number: read into words, then
+ * handled EXACTLY as if those words were typed. The same owner and plan
+ * checks a photo gets come first, so nobody else's audio is ever paid for.
+ */
+async function handleOneVoice(note: VoiceMessage, supabase: ReturnType<typeof createServiceClient>): Promise<void> {
+  try {
+    const { data: dealership } = await supabase
+      .from("dealerships")
+      .select("id")
+      .eq("owner_whatsapp_number", note.phone)
+      .eq("owner_whatsapp_verified", true)
+      .maybeSingle();
+    if (!dealership) {
+      console.error("[whatsapp] a voice note from a number that isn't a verified owner was ignored");
+      return;
+    }
+    const limits = await getDealershipPlanLimits(supabase, dealership.id);
+    if (!hasFeature(limits, "whatsappAutomation")) {
+      await sendWhatsAppText(note.phone, "WhatsApp automation isn't included in your current plan anymore — upgrade from the Hawlai dashboard to keep controlling Hawlai from WhatsApp.");
+      return;
+    }
+    const remember = (said: string) =>
+      rememberInWhatsAppChat(supabase, dealership.id, note.phone, [
+        { role: "user", content: "[Sent a voice note]" },
+        { role: "assistant", content: said },
+      ]);
+    if (!note.recorded) {
+      await sendWhatsAppText(note.phone, FORWARDED_AUDIO);
+      await remember(FORWARDED_AUDIO);
+      return;
+    }
+    const audio = await downloadWhatsAppMedia(note.mediaId, "audio").catch((err: any) => {
+      console.error("[whatsapp] voice note download failed:", err?.message ?? err);
+      return null;
+    });
+    const heard = audio ? await transcribeVoiceNote(audio, { supabase, dealershipId: dealership.id }) : null;
+    if (!heard || !heard.ok) {
+      if (heard && !heard.ok) console.error(`[whatsapp] voice note not read: ${heard.reason}`);
+      await sendWhatsAppText(note.phone, UNCLEAR_VOICE);
+      await remember(UNCLEAR_VOICE);
+      return;
+    }
+    await handleOneMessage(note.phone, heard.text, supabase, { isVoice: true });
+  } catch (err: any) {
+    console.error("[whatsapp] voice note failed:", err?.message ?? err);
+    try { await sendWhatsAppText(note.phone, UNCLEAR_VOICE); } catch {}
   }
 }
 
@@ -521,6 +736,20 @@ export async function POST(request: Request) {
       for (const photo of photos) {
         await handleOnePhoto(photo, supabase);
       }
+
+      // APPROVAL BUTTONS AND VOICE NOTES — 29 Nov 2026. Their own readers,
+      // like taps and photos: readInbound still counts both as skipped, so
+      // what was handled here is taken off that list before it is logged.
+      const approvalTaps = provider === "meta" ? readInteractiveTaps(body) : [];
+      for (const tap of approvalTaps) {
+        await handleOneApprovalTap(tap, supabase);
+      }
+      const voices = provider === "meta" ? readVoiceMessages(body) : [];
+      for (const note of voices) {
+        await handleOneVoice(note, supabase);
+      }
+      if (approvalTaps.length) read.skipped = read.skipped.filter((r) => r !== 'message type "interactive"');
+      if (voices.length) read.skipped = read.skipped.filter((r) => r !== 'message type "audio"');
 
       // WHY NOTHING HAPPENED, recorded rather than guessed at later. An
       // empty read with no explanation is indistinguishable from a

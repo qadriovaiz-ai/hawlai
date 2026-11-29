@@ -34,12 +34,18 @@ const PROVIDERS: Record<
     sendText: typeof gupshup.sendWhatsAppText;
     sendImage: typeof gupshup.sendWhatsAppImage;
     sendTemplate: typeof meta.sendWhatsAppTemplate;
+    sendButtons: typeof meta.sendWhatsAppButtons;
   }
 > = {
-  meta: { sendText: meta.sendWhatsAppText, sendImage: meta.sendWhatsAppImage, sendTemplate: meta.sendWhatsAppTemplate },
+  meta: { sendText: meta.sendWhatsAppText, sendImage: meta.sendWhatsAppImage, sendTemplate: meta.sendWhatsAppTemplate, sendButtons: meta.sendWhatsAppButtons },
   gupshup: {
     sendText: gupshup.sendWhatsAppText,
     sendImage: gupshup.sendWhatsAppImage,
+    // NOT IMPLEMENTED — the caller falls back to the typed code, which
+    // works on both providers. A throw, not a text send dressed as a card.
+    sendButtons: async () => {
+      throw new Error("WhatsApp buttons aren't implemented for Gupshup — only Meta Cloud API.");
+    },
     // NOT IMPLEMENTED, AND SAID SO RATHER THAN FALLING BACK TO TEXT.
     // A template exists because the 24-hour window has closed; sending
     // free-form text instead would be refused by the provider anyway,
@@ -74,6 +80,14 @@ export async function sendWhatsAppText(destination: string, text: string) {
 
 export async function sendWhatsAppImage(destination: string, imageUrl: string, caption?: string) {
   return PROVIDERS[activeProvider()].sendImage(destination, imageUrl, caption);
+}
+
+/**
+ * An approval card with reply buttons (29 Nov 2026). Meta only; Gupshup
+ * throws and the caller sends the typed code instead.
+ */
+export async function sendWhatsAppButtons(destination: string, card: meta.ReplyButtons) {
+  return PROVIDERS[activeProvider()].sendButtons(destination, card);
 }
 
 /**
