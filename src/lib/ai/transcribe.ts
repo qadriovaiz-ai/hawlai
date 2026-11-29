@@ -16,7 +16,11 @@
 import { parseModelJson } from "./modelJson";
 import { logGeminiAudioUsage } from "../usage/logUsage";
 
-const MODEL = "gemini-2.5-flash";
+// 3.8, NOT 2.5 (29 Nov 2026). The first two voice notes ever sent came
+// back HTTP 404: "models/gemini-2.5-flash is no longer available to new
+// users. Please update your code to use models/gemini-3.8-flash". Google's
+// own error names the replacement; that is the source for this name.
+export const MODEL = "gemini-3.8-flash";
 
 /**
  * The largest note sent to the model. Gemini takes audio inline up to

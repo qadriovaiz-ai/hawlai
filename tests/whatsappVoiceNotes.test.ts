@@ -13,9 +13,9 @@ vi.mock("@/lib/usage/logUsage", () => ({
   logGeminiAudioUsage: async (...args: any[]) => void logged.push(args),
 }));
 
-import { readVoiceMessages, voiceNeedsCode, heardLine, needsEcho, FORWARDED_AUDIO, UNCLEAR_VOICE } from "@/lib/whatsapp/voiceNote";
+import { readVoiceMessages, voiceNeedsCode, heardLine, needsEcho, FORWARDED_AUDIO, UNCLEAR_VOICE, VOICE_NOT_READ } from "@/lib/whatsapp/voiceNote";
 import { AUDIO_MEDIA_TYPES, MAX_AUDIO_BYTES, MEDIA_TYPES, MAX_MEDIA_BYTES, baseMimeType, downloadWhatsAppMedia } from "@/lib/whatsapp/metaClient";
-import { transcribeVoiceNote, MAX_TRANSCRIBE_BYTES } from "@/lib/ai/transcribe";
+import { transcribeVoiceNote, MAX_TRANSCRIBE_BYTES, MODEL } from "@/lib/ai/transcribe";
 
 const CARD_SHOWN = 'Waiting for your OK:\n• 3A4F: "Lavender candle" — Price ₹999 → ₹499\n\nReply "haan 3A4F" to approve.';
 
@@ -175,6 +175,15 @@ describe("transcribing", () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  it("calls the model Google named as the replacement, not the retired one", async () => {
+    expect(MODEL).toBe("gemini-3.8-flash");
+    const seen: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (seen.push(String(url)), new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"clear":true,"heard":"x"}' }] } }] })))));
+    await transcribeVoiceNote(audio, ctx);
+    expect(seen[0]).toContain("/models/gemini-3.8-flash:generateContent");
+    expect(seen[0]).not.toContain("gemini-2.5-flash");
+  });
+
   it("the prompt asks for Roman script and digits, and names no business", () => {
     const src = code("src/lib/ai/transcribe.ts");
     expect(src).toMatch(/Write ALL of it in Latin \(Roman\) letters/);
@@ -239,9 +248,17 @@ describe("the webhook route", () => {
     expect(forwarded).toBeGreaterThan(-1);
     expect(forwarded).toBeLessThan(s.indexOf('downloadWhatsAppMedia(note.mediaId, "audio")'));
     expect(s.slice(forwarded, s.indexOf('downloadWhatsAppMedia(note.mediaId, "audio")'))).toMatch(/await sendWhatsAppText\(note\.phone, FORWARDED_AUDIO\);[\s\S]*?return;/);
-    expect(s).toMatch(/if \(!heard \|\| !heard\.ok\) \{[\s\S]*?await sendWhatsAppText\(note\.phone, UNCLEAR_VOICE\);[\s\S]*?return;\s*\}/);
+    expect(s).toMatch(/if \(!heard \|\| !heard\.ok\) \{[\s\S]*?await sendWhatsAppText\(note\.phone, said\);[\s\S]*?return;\s*\}/);
     expect(FORWARDED_AUDIO).toMatch(/haven't acted on it/);
     expect(UNCLEAR_VOICE).toMatch(/haven't done anything/);
+  });
+
+  it("OUR FAILURE IS NEVER BLAMED ON THE RECORDING — only an unclear transcript says 'unclear' (29 Nov 2026: a 404 was told to the owner as his voice)", () => {
+    const s = fn("handleOneVoice", "async function firstPhotoOnWhatsApp(");
+    expect(s).toMatch(/const said = heard && !heard\.ok && heard\.reason === "unclear" \? UNCLEAR_VOICE : VOICE_NOT_READ;/);
+    expect(s).not.toMatch(/sendWhatsAppText\(note\.phone, UNCLEAR_VOICE\)/);
+    expect(VOICE_NOT_READ).toMatch(/on my side, not your recording/);
+    expect(VOICE_NOT_READ).toMatch(/haven't done anything/);
   });
 
   it("voice notes are read only from Meta", () => {

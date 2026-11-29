@@ -7,7 +7,7 @@ import { getDealershipPlanLimits, hasFeature } from "@/lib/plans";
 import { applyApprovalDecision } from "@/lib/approvals/decide";
 import { describeApproval, cardsForWhatsApp, approvalCode } from "@/lib/whatsapp/approvalReply";
 import { approvalCard, postCard, cardTextFromRow, checkTap, parseApprovalTap, readInteractiveTaps, tapAsTyped, storeCardMessageId, type ApprovalRow, type InteractiveTap } from "@/lib/whatsapp/approvalButtons";
-import { readVoiceMessages, voiceNeedsCode, heardLine, needsEcho, FORWARDED_AUDIO, UNCLEAR_VOICE, type VoiceMessage } from "@/lib/whatsapp/voiceNote";
+import { readVoiceMessages, voiceNeedsCode, heardLine, needsEcho, FORWARDED_AUDIO, UNCLEAR_VOICE, VOICE_NOT_READ, type VoiceMessage } from "@/lib/whatsapp/voiceNote";
 import { transcribeVoiceNote } from "@/lib/ai/transcribe";
 import { postPreviews, replyBesidePosts, sendPostPreviews, type PostPreview } from "@/lib/whatsapp/postPreview";
 import { parseDecision, resolvePending, cannotTell, isDecisionHere, wasJustShown, type Pending } from "@/lib/whatsapp/pendingReply";
@@ -570,14 +570,17 @@ async function handleOneVoice(note: VoiceMessage, supabase: ReturnType<typeof cr
     const heard = audio ? await transcribeVoiceNote(audio, { supabase, dealershipId: dealership.id }) : null;
     if (!heard || !heard.ok) {
       if (heard && !heard.ok) console.error(`[whatsapp] voice note not read: ${heard.reason}`);
-      await sendWhatsAppText(note.phone, UNCLEAR_VOICE);
-      await remember(UNCLEAR_VOICE);
+      // "UNCLEAR" IS ABOUT THE RECORDING; everything else is on our side
+      // and must say so (see VOICE_NOT_READ).
+      const said = heard && !heard.ok && heard.reason === "unclear" ? UNCLEAR_VOICE : VOICE_NOT_READ;
+      await sendWhatsAppText(note.phone, said);
+      await remember(said);
       return;
     }
     await handleOneMessage(note.phone, heard.text, supabase, { isVoice: true });
   } catch (err: any) {
     console.error("[whatsapp] voice note failed:", err?.message ?? err);
-    try { await sendWhatsAppText(note.phone, UNCLEAR_VOICE); } catch {}
+    try { await sendWhatsAppText(note.phone, VOICE_NOT_READ); } catch {}
   }
 }
 

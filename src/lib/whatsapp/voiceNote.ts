@@ -61,6 +61,16 @@ export const UNCLEAR_VOICE =
   "I couldn't make out that voice note clearly, so I haven't done anything. Please send it again, or type it.";
 
 /**
+ * Said when the problem is OURS — the download or the transcription
+ * service failed. NOT "unclear": on 29 Nov 2026 a retired model answered
+ * 404 twice and the owner was told twice that his recording was unclear,
+ * which blamed his voice for our fault and asked him to repeat something
+ * that could not have worked.
+ */
+export const VOICE_NOT_READ =
+  "I couldn't read voice notes just now — the problem is on my side, not your recording — so I haven't done anything. Please type it for now.";
+
+/**
  * Rule (a). When a spoken message is a bare yes/no that, typed, would have
  * decided the card just shown — the answer asking for its code instead.
  * Null when it isn't such a message (it then goes on as usual).

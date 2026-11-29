@@ -41,15 +41,15 @@ export const PRICING = {
     perImageUsd: 0.039,
   },
 
-  // Gemini 2.5 Flash reading a WhatsApp voice note (29 Nov 2026). Billed
-  // per token: AUDIO input at $1.00/million (Google prices audio input
-  // above text), text output at $2.50/million. Checked 29 Nov 2026 against
-  // Google's pricing page as quoted by search results, one of which listed
-  // $0.30 for all inputs — the higher figure is kept, so the log never
-  // undercounts. Tokens come from the response's own usageMetadata.
+  // Gemini 3.8 Flash reading a WhatsApp voice note (29 Nov 2026 — 2.5
+  // Flash was retired for new users). Per token. Sources checked 29 Nov
+  // 2026 put audio input at $0.75/million and output at $3.75/million,
+  // introductory until 31 Dec 2026 with an increase after that they don't
+  // agree on. Input is kept at $1.00 — above every figure seen, so the log
+  // never undercounts. Tokens come from the response's own usageMetadata.
   geminiAudio: {
     inputPerMillionUsd: 1.0,
-    outputPerMillionUsd: 2.5,
+    outputPerMillionUsd: 3.75,
   },
 
   // Veo 3.1, standard tier, 720p/1080p — $0.40/second. This app's Veo
