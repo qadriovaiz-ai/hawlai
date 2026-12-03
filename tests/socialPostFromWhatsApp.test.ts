@@ -36,7 +36,7 @@ describe("DECISION B — the platform the owner named, read from their own words
   });
 
   it("THE OWNER'S OWN WORDS REACH THE TOOL", () => {
-    expect(code("src/lib/agents/masterBrainV2.ts")).toMatch(/result = await executeTool\(supabase, ctx, block\.name, block\.input, groundingContext, conversationId, message, history\);/);
+    expect(code("src/lib/agents/masterBrainV2.ts")).toMatch(/result = await executeTool\(supabase, ctx, block\.name, block\.input, groundingContext, conversationId, message, history, Boolean\(voice\)\);/);
   });
 });
 

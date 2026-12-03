@@ -4,6 +4,10 @@ import { runMasterBrainChat } from "@/lib/agents/masterBrainV2";
 import { checkAndRecordMessageUsage } from "@/lib/usage/messageLimits";
 import { createServiceClient } from "@/lib/supabase/service";
 import { readPhotoUpload, runPhotoTurn, runWaitingPhotoTurn, photoUserLine } from "@/lib/chat/photoTurn";
+import { voiceLanguage } from "@/lib/chat/webVoice";
+import { canUseWebVoice } from "@/lib/chat/webVoiceAccess";
+import { readBusinessDocument } from "@/lib/chat/businessDocument";
+import { reviewBusinessDocument } from "@/lib/businessBrain/employeeDocument";
 
 // Vercel's default serverless timeout (as low as 10s on some plans)
 // is nowhere near enough for slow tool calls in Master Chat's
@@ -27,16 +31,33 @@ export async function POST(request: Request) {
 
   const body = await request.json();
   const { message, history, conversationId } = body;
+  const voice = body.inputMode === "voice" ? { language: voiceLanguage(body.spokenLanguage) } : undefined;
+  const document = body.businessDocument == null ? null : readBusinessDocument(body.businessDocument);
+  if (body.businessDocument != null && (!document || body.photo != null)) {
+    return NextResponse.json({ error: "Attach one supported document at a time." }, { status: 400 });
+  }
+  if ((voice || document) && !await canUseWebVoice(supabase, user.id, dealershipId)) {
+    return NextResponse.json({ error: document ? "Document review is unavailable for this business." : "Voice is unavailable for this business." }, { status: 403 });
+  }
+  if (conversationId != null) {
+    if (typeof conversationId !== "string" || !conversationId.trim()) {
+      return NextResponse.json({ error: "Invalid conversation" }, { status: 400 });
+    }
+    const { data: conversation, error } = await supabase.from("chat_conversations").select("id")
+      .eq("id", conversationId).eq("dealership_id", dealershipId).maybeSingle();
+    if (error || !conversation) return NextResponse.json({ error: "Conversation not found" }, { status: 404 });
+  }
 
   // A PHOTO (D2 of docs/PLAN-PHOTO-PRODUCTS.md, 28 Nov 2026): add a
   // product, or a card to change one's photo — the same rules as WhatsApp,
   // for anyone on the business's team (the founder's decision D). Handled
   // before Master Chat, which never sees it; the caption may be empty.
   if (body.photo !== undefined && body.photo !== null) {
+    if (voice) return NextResponse.json({ error: "Send the photo and voice instruction separately." }, { status: 400 });
     return photoMessage(supabase, dealershipId, body.photo, typeof message === "string" ? message : "", conversationId);
   }
 
-  if (!message || message.trim().length < 1) {
+  if (typeof message !== "string" || message.trim().length < 1) {
     return NextResponse.json({ error: "Please type something" }, { status: 400 });
   }
 
@@ -72,7 +93,7 @@ export async function POST(request: Request) {
     // conversation, still waiting for its words. Only a message that
     // plainly speaks of it is taken for it; anything else is an ordinary
     // turn, below.
-    if (activeConversationId) {
+    if (activeConversationId && !voice && !document) {
       const forPhoto = await runWaitingPhotoTurn(createServiceClient(), dealershipId, activeConversationId, message).catch((err: any) => {
         console.error(`[master-brain] waiting photo check failed — dealership ${dealershipId}:`, err?.message ?? err);
         return null;
@@ -90,7 +111,7 @@ export async function POST(request: Request) {
 
     // activeConversationId travels so the turn can read its own
     // earlier output back — see recallSection in masterBrainV2.
-    const result = await runMasterBrainChat(
+    const result = document ? await reviewBusinessDocument(document, message, supabase, dealershipId) : await runMasterBrainChat(
       supabase,
       dealershipId,
       Array.isArray(history) ? history : [],
@@ -98,7 +119,8 @@ export async function POST(request: Request) {
       activeConversationId,
       // Passed rather than left to the default, so the surface is a
       // decision at both call sites instead of an omission at one.
-      "web"
+      "web",
+      voice
     );
 
     let savedMessageId: string | null = null;

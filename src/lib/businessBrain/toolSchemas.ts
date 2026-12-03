@@ -543,6 +543,23 @@ export const TOOLS = [
     },
   },
   {
+    name: "get_employee_briefing",
+    description: "Read the business's current attention queue, active goals and stored integration checks. Use for a morning briefing, pending payments, overdue commitments, old enquiries and past scheduled bookings. An unavailable count is unknown, and a stored integration check is not a live test. This tool does not send or change anything.",
+    input_schema: { type: "object", properties: {}, required: [] },
+  },
+  {
+    name: "prepare_employee_work",
+    description: "Prepare a read-only next-step plan from recorded operational exceptions. This produces a dependency-ordered plan in the conversation; it does not create tasks, contact anyone, or execute steps. Use when asked to prepare work for enquiries, commitments, bookings, payments or integrations.",
+    input_schema: { type: "object", properties: {
+      area: { type: "string", enum: ["enquiries", "commitments", "bookings", "payments", "integrations"] },
+    }, required: ["area"] },
+  },
+  {
+    name: "get_employee_progress",
+    description: "Read the latest AI and team task statuses and group them by their existing goal IDs. Use when someone asks what happened, what is still open, or what depends on another step. A recorded done state without verification does not prove an external result.",
+    input_schema: { type: "object", properties: {}, required: [] },
+  },
+  {
     name: "get_follow_up_reminders",
     description: "Get real leads that need attention right now — stuck 2+ days with no follow-up, and today's scheduled appointments.",
     input_schema: { type: "object", properties: {}, required: [] },
@@ -608,8 +625,10 @@ export const TOOLS = [
       type: "object",
       properties: {
         role: { type: "string", description: "The role of the team member this is for, e.g. 'designer', 'content_writer', 'sales' — must match a role from the team roster you were given." },
+        assigneeEmail: { type: "string", description: "Exact team email from the roster when the owner named a person or several teammates share this role. Never invent an address." },
         title: { type: "string", description: "Short task title, e.g. 'Create Diwali sale banner'." },
         brief: { type: "string", description: "The full plain-language instruction for the person doing this — include concrete context (brand colors, product names, deadline) so they don't have to ask." },
+        dueAt: { type: "string", description: "An explicitly requested due date and time, as ISO 8601 with +05:30. Omit if none is given. Clarify ambiguous times." },
         department: { type: "string", description: "Which department this task relates to, e.g. 'graphic_design', 'content_marketing', 'sales'." },
         goalId: { type: "string", description: "If this task is part of a larger multi-task goal, reuse the same goalId string across all tasks in that goal so they're grouped together." },
       },
@@ -847,6 +866,56 @@ export const TOOLS = [
     },
   },
 
+  {
+    name: "get_business_agenda",
+    description: "Read scheduled appointments and open commitments in a supplied India date range. Use for meetings, deadlines, reminders and agendas.",
+    input_schema: { type: "object", properties: { from: { type: "string", description: "First date YYYY-MM-DD in India" }, to: { type: "string", description: "Last date YYYY-MM-DD in India" } }, required: ["from", "to"] },
+  },
+  {
+    name: "record_business_commitment",
+    description: "Record an internal agenda commitment or reminder only when the owner directly asks to record it and has confirmed the date and time. Does not notify or invite anyone.",
+    input_schema: { type: "object", properties: { title: { type: "string" }, brief: { type: "string" }, dueAt: { type: "string", description: "Confirmed timestamp with +05:30" } }, required: ["title", "brief", "dueAt"] },
+  },
+  {
+    name: "get_order_receivables",
+    description: "Read pending order amounts or a dated summary of orders currently marked paid. Paid dates refer to order creation, not settlement. Financial records beyond these order rows need their own source.",
+    input_schema: { type: "object", properties: {
+      view: { type: "string", enum: ["pending", "recorded_paid"] },
+      from: { type: "string", description: "Optional for pending and required for recorded_paid. First order creation date YYYY-MM-DD in India." },
+      to: { type: "string", description: "Optional for pending and required for recorded_paid. Last order creation date YYYY-MM-DD in India." },
+    } },
+  },
+  {
+    name: "get_customer_followups",
+    description: "Read leads marked new or ready to call for follow-up review. No outbound communication.",
+    input_schema: { type: "object", properties: {} },
+  },
+  {
+    name: "prepare_business_followup",
+    description: "Prepare a draft follow-up for a supplier or customer. This tool never sends the draft.",
+    input_schema: { type: "object", properties: { matter: { type: "string", description: "Exact subject or reference from the current user message, without rephrasing." }, language: { type: "string", enum: ["en", "hi", "hinglish"] } }, required: ["matter", "language"] },
+  },
+  {
+    name: "research_business_sources",
+    description: "Find supplier leads or market evidence using actual public source citations. Supply a specific public topic and location, without private customer data or financial records. Does not contact anyone or verify offers, quotes, or availability.",
+    input_schema: { type: "object", properties: { topic: { type: "string" }, mode: { type: "string", enum: ["suppliers", "market"] } }, required: ["topic", "mode"] },
+  },
+  {
+    name: "prepare_business_quote",
+    description: "Calculate a quotation draft or invoice worksheet from exact quantities and INR unit rates supplied in the latest message. No issuing, sending, tax estimates, financial commitments, or payments.",
+    input_schema: { type: "object", properties: {
+      kind: { type: "string", enum: ["quotation", "invoice"] },
+      lines: { type: "array", items: { type: "object", properties: { description: { type: "string" }, quantity: { type: "string" }, unitPrice: { type: "string" } }, required: ["description", "quantity", "unitPrice"] } },
+    }, required: ["kind", "lines"] },
+  },
+  {
+    name: "prepare_browser_task",
+    description: "Prepare a bounded website task for review in web chat. Use for supplier, competitor or market research on a specified website, a portal/report request or form preparation. Use an exact HTTPS URL from the latest user message. Prefer an existing connected API when it already provides the data. This only creates a plan card.",
+    input_schema: { type: "object", properties: {
+      url: { type: "string", description: "Exact HTTPS website or page from the user's latest message, with no credentials, query or fragment." },
+      purpose: { type: "string", enum: ["research", "report", "form"] },
+    }, required: ["url", "purpose"] },
+  },
   {
     name: "upload_store_image",
     description:

@@ -24,7 +24,7 @@ const NOW = new Date("2026-10-02T00:00:00Z").getTime();
  * perfectly ordinary chain — threw "eq is not a function". That is the
  * fake being wrong about Supabase, not the code being wrong.
  */
-function db(rows: { id: string; created_at: string; status: string }[]) {
+function db(rows: { id: string; created_at: string; status: string; reviewed_at?: string }[]) {
   const writes: { table: string; values: any; ids: string[]; statusFilter?: string }[] = [];
   return {
     writes,
@@ -32,6 +32,7 @@ function db(rows: { id: string; created_at: string; status: string }[]) {
       let values: any = null;
       let ids: string[] = [];
       let statusFilter: string | undefined;
+      let unclaimed = false;
       const chain: any = {
         select: () => chain,
         update: (v: any) => ((values = v), chain),
@@ -40,16 +41,17 @@ function db(rows: { id: string; created_at: string; status: string }[]) {
           return chain;
         },
         in: (_col: string, list: string[]) => ((ids = list), chain),
+        is: (col: string, value: unknown) => { unclaimed ||= col === "reviewed_at" && value === null; return chain; },
         // Uses the cutoff it is GIVEN. Hard-coding fourteen days here
         // let a mutation that expired everything pending pass: the fake
         // was answering the question instead of the code.
         lt: async (_col: string, cutoff: string) => ({
-          data: rows.filter((r) => r.status === "pending" && new Date(r.created_at).getTime() < new Date(cutoff).getTime()),
+          data: rows.filter((r) => r.status === "pending" && (!unclaimed || !r.reviewed_at) && new Date(r.created_at).getTime() < new Date(cutoff).getTime()),
         }),
         // Awaited at the end of the chain, whatever order the filters came in.
         then: (resolve: any) => {
           if (values) writes.push({ table, values, ids, statusFilter });
-          return Promise.resolve({ data: null, error: null }).then(resolve);
+          return Promise.resolve({ data: rows.filter((row) => ids.includes(row.id) && (!unclaimed || !row.reviewed_at)), error: null }).then(resolve);
         },
       };
       return chain;
@@ -58,6 +60,11 @@ function db(rows: { id: string; created_at: string; status: string }[]) {
 }
 
 describe("expiring an old approval", () => {
+  it("leaves a claimed card pending for provider reconciliation", async () => {
+    const store = db([{ id: "a1", created_at: new Date(NOW - 25 * HOUR).toISOString(), status: "pending", reviewed_at: new Date(NOW - HOUR).toISOString() }]);
+    expect(await expireOldApprovals(store, "d1", NOW)).toBe(0);
+    expect(store.writes).toEqual([]);
+  });
   it("closes one that has waited longer than 24 hours", async () => {
     expect(EXPIRE_AFTER_HOURS).toBe(24);
     const store = db([{ id: "a1", created_at: new Date(NOW - 25 * HOUR).toISOString(), status: "pending" }]);
@@ -107,6 +114,9 @@ describe("24 hours, enforced when someone approves — not only in the daily run
       const c: any = {
         update: (v: any) => (calls.push([table, "update", v.status]), c),
         eq: (col: string, v: any) => (calls.push([table, "eq", col, v]), c),
+        is: (col: string, v: any) => (calls.push([table, "is", col, v]), c),
+        select: (col: string) => (calls.push([table, "select", col]), c),
+        maybeSingle: async () => ({ data: { id: "a1" } }),
         then: (res: any) => Promise.resolve({ error: null }).then(res),
       };
       return c;
@@ -116,11 +126,14 @@ describe("24 hours, enforced when someone approves — not only in the daily run
       ["pending_approvals", "update", "expired"],
       ["pending_approvals", "eq", "id", "a1"],
       ["pending_approvals", "eq", "status", "pending"],
+      ["pending_approvals", "is", "reviewed_at", null],
+      ["pending_approvals", "select", "id"],
       ["publish_actions", "update", "stale"],
       ["publish_actions", "eq", "approval_id", "a1"],
       ["publish_actions", "eq", "status", "awaiting_approval"],
     ]);
-    expect(said).toMatch(/more than 24 hours old, so it has closed and nothing was done/);
+    expect(said.expired).toBe(true);
+    expect(said.message).toMatch(/more than 24 hours old, so it has closed and nothing was done/);
   });
 
   const decide = () => code("src/lib/approvals/decide.ts");
@@ -134,7 +147,7 @@ describe("24 hours, enforced when someone approves — not only in the daily run
     expect(at).toBeGreaterThan(s.indexOf('if (approval.status !== "pending") {'));
     expect(at).toBeLessThan(s.indexOf("const dispatcher = dispatcherFor(approval.action_type);"));
     expect(at).toBeLessThan(s.indexOf('if (approval?.action_type === "change_campaign_budget") {'));
-    expect(s.slice(at, at + 400)).toMatch(/const said = await expireApprovalNow\(service, String\(id\)\);\s*return NextResponse\.json\(\{ error: said, already: "expired" \}, \{ status: 409 \}\);/);
+    expect(s.slice(at, at + 400)).toMatch(/const closed = await expireApprovalNow\(service, String\(id\)\);\s*return NextResponse\.json\(\{ error: closed\.message,/);
   });
 
   it("A PAYMENT CHECK IS NOT REFUSED (the money can arrive days later), and saying no always works", () => {

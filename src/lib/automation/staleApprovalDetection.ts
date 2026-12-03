@@ -57,15 +57,19 @@ export function isPastExpiry(createdAt: unknown, now: number = Date.now()): bool
  * Only a pending row is touched, and its publish action goes stale, the
  * same pair of writes the daily run makes. Returns the reason to say.
  */
-export async function expireApprovalNow(supabase: any, approvalId: string, now: number = Date.now()): Promise<string> {
-  const { error } = await supabase
+export async function expireApprovalNow(supabase: any, approvalId: string, now: number = Date.now()): Promise<{ message: string; expired: boolean }> {
+  const { data: expired, error } = await supabase
     .from("pending_approvals")
     .update({ status: "expired", reviewed_at: new Date(now).toISOString(), rejection_reason: EXPIRED_REASON })
     .eq("id", approvalId)
-    .eq("status", "pending");
+    .eq("status", "pending")
+    .is("reviewed_at", null)
+    .select("id")
+    .maybeSingle();
   if (error) console.error(`[stale-approvals] couldn't expire ${approvalId}: ${error.message}`);
+  if (!expired) return { message: "The card changed while closing it. Check its current status.", expired: false };
   await supabase.from("publish_actions").update({ status: "stale", updated_at: new Date(now).toISOString() }).eq("approval_id", approvalId).eq("status", "awaiting_approval");
-  return `This one is more than ${EXPIRE_AFTER_HOURS} hours old, so it has closed and nothing was done. Ask again and I'll rebuild it with today's figures.`;
+  return { message: `This one is more than ${EXPIRE_AFTER_HOURS} hours old, so it has closed and nothing was done. Ask again and I'll rebuild it with today's figures.`, expired: true };
 }
 
 export async function checkStalePendingApprovals(supabase: any, dealershipId: string) {
@@ -75,6 +79,7 @@ export async function checkStalePendingApprovals(supabase: any, dealershipId: st
     .select("id, action_type, amount, created_at")
     .eq("dealership_id", dealershipId)
     .eq("status", "pending")
+    .is("reviewed_at", null)
     .lt("created_at", threshold);
 
   for (const approval of stale ?? []) {
@@ -114,6 +119,7 @@ export async function expireOldApprovals(supabase: any, dealershipId: string, no
     .select("id")
     .eq("dealership_id", dealershipId)
     .eq("status", "pending")
+    .is("reviewed_at", null)
     .lt("created_at", cutoff);
 
   const ids = (old ?? []).map((a: { id: string }) => a.id);
@@ -122,15 +128,18 @@ export async function expireOldApprovals(supabase: any, dealershipId: string, no
   // The approval first: until it stops being 'pending' the executor can
   // still be handed it, and an action marked stale beside a live
   // approval is the worse of the two orders to be interrupted in.
-  const { error } = await supabase
+  const { data: expired, error } = await supabase
     .from("pending_approvals")
     .update({ status: "expired", reviewed_at: new Date(now).toISOString(), rejection_reason: EXPIRED_REASON })
-    .in("id", ids);
+    .in("id", ids).eq("dealership_id", dealershipId).eq("status", "pending").is("reviewed_at", null).select("id");
   if (error) {
     console.error("[stale-approvals] couldn't expire:", error.message);
     return 0;
   }
 
-  await supabase.from("publish_actions").update({ status: "stale", updated_at: new Date(now).toISOString() }).in("approval_id", ids).eq("status", "awaiting_approval");
-  return ids.length;
+  const closedIds = (expired ?? []).map((row: { id: string }) => row.id);
+  if (closedIds.length) {
+    await supabase.from("publish_actions").update({ status: "stale", updated_at: new Date(now).toISOString() }).in("approval_id", closedIds).eq("status", "awaiting_approval");
+  }
+  return closedIds.length;
 }

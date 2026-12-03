@@ -253,6 +253,7 @@ function db() {
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => db() }));
 vi.mock("@/lib/supabase/service", () => ({ createServiceClient: () => db() }));
 
+const DIAGNOSIS_AS_OF = "2026-09-18";
 const RECENT = "2026-09-01T10:00:00+05:30";
 const OLD = "2026-01-01T10:00:00+05:30";
 
@@ -285,7 +286,7 @@ beforeEach(() => {
 describe("the loader reads the business's own last 90 days", () => {
   it("counts only this window, uses first touch for a source-less lead, and spend as a difference of running totals", async () => {
     const { loadDiagnosis } = await import("@/lib/strategy/diagnosis");
-    const d = await loadDiagnosis(db(), "d1", "2026-09-18");
+    const d = await loadDiagnosis(db(), "d1", DIAGNOSIS_AS_OF);
     expect(d.funnels[0].steps.slice(0, 2).map((s) => s.count)).toEqual([50, 2]);
     expect(d.sources.map((s) => s.source).sort()).toEqual(["Instagram", "Whatsapp"]);
     // Running totals: 4000 at the end, 1000 before the window → 3000 spent in it, 12 leads.
@@ -294,7 +295,15 @@ describe("the loader reads the business's own last 90 days", () => {
 });
 
 describe("the Strategy page's route", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(`${DIAGNOSIS_AS_OF}T12:00:00Z`));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   it("returns the diagnosis without a model call; advice only when asked", async () => {
     const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ content: [{ type: "text", text: '{"summary":"","recommendations":[],"dataGaps":[]}' }] }), { status: 200 }));
@@ -311,7 +320,15 @@ describe("the Strategy page's route", () => {
 });
 
 describe("the chat card", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(`${DIAGNOSIS_AS_OF}T12:00:00Z`));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   it("diagnose_business returns the numbers and shows them as a card with the weakest step and ranked sources", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ content: [{ type: "text", text: '{"summary":"Few visits become leads.","recommendations":[],"dataGaps":[]}' }] }), { status: 200 })));

@@ -2,7 +2,7 @@
 
 import { useState, useRef, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { Brain, Loader2, Send, Paperclip, User, Sparkles, ExternalLink, Globe, Box, PenTool, X, FileText, CheckCircle2, BarChart3, Link2, ThumbsUp, ThumbsDown, Copy, Check, Pencil, TrendingUp, TrendingDown, Minus, AlertTriangle } from "lucide-react";
+import { ArrowUp, AudioLines, CalendarDays, Brain, Loader2, Paperclip, User, Sparkles, ExternalLink, Globe, Box, PenTool, X, FileText, CheckCircle2, BarChart3, Link2, ThumbsUp, ThumbsDown, Copy, Check, Pencil, TrendingUp, TrendingDown, Minus, AlertTriangle } from "lucide-react";
 import { cn, titleCaseFromSnake } from "@/lib/utils";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -12,13 +12,22 @@ import { isSimpleConfirmation } from "@/lib/chat/cardLayout";
 import { publicPostConfirm } from "@/lib/chat/postConfirm";
 import { imageSourceLabel, type ImageSource, type OwnImage } from "@/lib/chat/postImages";
 import { shrinkPhoto } from "@/lib/chat/shrinkPhoto";
+import { matchEmployeeWork } from "@/lib/chat/employeeWork";
+import { EmployeeWork } from "./EmployeeWork";
+import { SpeakReply, VoiceRecorder } from "./VoiceControls";
+import type { VoiceLanguage } from "@/lib/chat/webVoice";
+import type { BusinessDocument, BusinessField } from "@/lib/chat/businessDocument";
+import { readBusinessFile } from "@/lib/chat/readBusinessFile";
+import { BrowserTaskCard } from "./BrowserTaskCard";
+import type { BrowserTask } from "@/lib/chat/browserTask";
+import employeeStyles from "./employee.module.css";
 
 const EXAMPLES = [
-  "Build my brand kit — logo colors, tagline, brand story",
-  "Write 3 Instagram posts for a new product launch",
-  "Research my competitor [name] and find a content gap",
-  "How is this month's performance and what should I do next?",
-  "Give me a revenue forecast and budget recommendations",
+  { label: "Morning briefing", message: "Show me my morning briefing" },
+  { label: "Customer enquiries", message: "Which customer enquiries need a reply?" },
+  { label: "Orders", message: "Which orders need a follow-up?" },
+  { label: "Bookings", message: "Check for booking conflicts" },
+  { label: "Payments", message: "Which payments need checking?" },
 ];
 
 interface Artifact {
@@ -64,7 +73,8 @@ interface Artifact {
   summary?: string;
   url?: string;
   html?: string;
-  fields?: { label: string; value: string }[];
+  fields?: BusinessField[];
+  browserTask?: BrowserTask;
   changes?: { label: string; before: string; after: string }[];
   /**
    * There is nowhere to post this, so there is no publish button.
@@ -115,12 +125,15 @@ interface ChatMessage {
   toolsUsed?: string[];
   artifacts?: Artifact[];
   feedback?: "up" | "down" | null;
+  spokenLanguage?: VoiceLanguage;
 }
 
 export default function MasterChatPage({
   conversationId: initialConversationId,
   initialMessages = [],
   workSurface,
+  employeeDemo = false,
+  demoStorageScope,
 }: {
   conversationId?: string | null;
   initialMessages?: ChatMessage[];
@@ -132,10 +145,16 @@ export default function MasterChatPage({
    * bigger bundle for something the server already knows.
    */
   workSurface?: React.ReactNode;
+  employeeDemo?: boolean;
+  demoStorageScope?: string;
 }) {
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
   const [thread, setThread] = useState<ChatMessage[]>(initialMessages);
+  const [voiceDraft, setVoiceDraft] = useState<{ language?: VoiceLanguage } | null>(null);
+  const [voiceBusy, setVoiceBusy] = useState(false);
+  const [workFocus, setWorkFocus] = useState<{ kind: ReturnType<typeof matchEmployeeWork>; visit: number }>({ kind: null, visit: 0 });
+  const briefingRef = useRef<HTMLDivElement>(null);
 
   async function submitFeedback(index: number, value: "up" | "down") {
     const msg = thread[index];
@@ -161,6 +180,23 @@ export default function MasterChatPage({
   const [photo, setPhoto] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const documentInputRef = useRef<HTMLInputElement>(null);
+  const [businessDocument, setBusinessDocument] = useState<BusinessDocument | null>(null);
+  const [documentError, setDocumentError] = useState("");
+  const [readingDocument, setReadingDocument] = useState(false);
+
+  async function attachBusinessDocument(file: File) {
+    setDocumentError("");
+    setReadingDocument(true);
+    try {
+      setBusinessDocument(await readBusinessFile(file));
+      textareaRef.current?.focus();
+    } catch (error) {
+      setDocumentError(error instanceof Error ? error.message : "This file couldn’t be read.");
+    } finally {
+      setReadingDocument(false);
+    }
+  }
 
   async function attachPhoto(file: File) {
     setPhotoError(null);
@@ -173,7 +209,7 @@ export default function MasterChatPage({
   }
 
   async function sendPhoto() {
-    if (!photo || loading) return;
+    if (!photo || loading || voiceBusy || voiceDraft) return;
     const caption = message.trim();
     const sent = photo;
     setThread((prev) => [...prev, { role: "user", content: caption, photoPreview: sent }]);
@@ -208,8 +244,16 @@ export default function MasterChatPage({
   }
 
   useEffect(() => {
-    scrollRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [thread, loading]);
+    if (!employeeDemo && thread.length) scrollRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [thread, loading, employeeDemo]);
+
+  useEffect(() => {
+    if (!employeeDemo || !workFocus.visit) return;
+    const target = workFocus.kind && workFocus.kind !== "briefing"
+      ? document.getElementById(`employee-work-${workFocus.kind}`)
+      : briefingRef.current;
+    target?.scrollIntoView({ block: "nearest" });
+  }, [employeeDemo, workFocus]);
 
   // Auto-grow the composer up to a capped height (then it scrolls
   // internally) — a real gap the single-line <input> it replaced had no
@@ -225,11 +269,25 @@ export default function MasterChatPage({
 
   async function handleSend(text?: string) {
     const toSend = (text ?? message).trim();
-    if (toSend.length < 1 || loading) return;
+    if (toSend.length < 1 || loading || voiceBusy || readingDocument) return;
+    const submittedVoice = text === undefined ? voiceDraft : null;
+    const submittedDocument = text === undefined ? businessDocument : null;
+
+    if (employeeDemo) {
+      const kind = matchEmployeeWork(toSend);
+      setWorkFocus(({ visit }) => ({ kind, visit: visit + 1 }));
+      const reply = !kind ? "This demo can check sample enquiries, orders, bookings, and payments. Which would you like to look at?"
+        : kind === "briefing" ? "Here’s your morning briefing. Open an item to see what I found and what I can do next."
+          : "I opened the matching item in your briefing. You can review the source and proposed action there.";
+      setThread((previous) => [...previous, { role: "user", content: toSend }, { role: "assistant", content: reply }]);
+      setMessage("");
+      return;
+    }
 
     const newThread = [...thread, { role: "user" as const, content: toSend }];
     setThread(newThread);
     setMessage("");
+    setVoiceDraft(null);
     setLoading(true);
 
     try {
@@ -240,11 +298,15 @@ export default function MasterChatPage({
           message: toSend,
           history: thread.map((m) => ({ role: m.role, content: m.content })),
           conversationId,
+          ...(submittedVoice ? { inputMode: "voice", spokenLanguage: submittedVoice.language } : {}),
+          ...(submittedDocument ? { businessDocument: submittedDocument } : {}),
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? "Something went wrong");
-      setThread((prev) => [...prev, { id: data.messageId, role: "assistant", content: data.reply, toolsUsed: data.toolsUsed, artifacts: data.artifacts, feedback: null }]);
+      if (submittedDocument) setBusinessDocument(null);
+      setThread((prev) => [...prev, { id: data.messageId, role: "assistant", content: data.reply, toolsUsed: data.toolsUsed,
+        artifacts: data.artifacts, feedback: null, spokenLanguage: submittedVoice?.language }]);
       const lastVisual = Array.isArray(data.artifacts) ? [...data.artifacts].reverse().find((a: Artifact) => a.kind === "visual") : null;
       if (lastVisual) {
         setActiveArtifact(lastVisual);
@@ -260,6 +322,7 @@ export default function MasterChatPage({
         router.replace(`/chat/${data.conversationId}`, { scroll: false });
       }
     } catch (err: any) {
+      if (submittedDocument) setMessage(toSend);
       setThread((prev) => [...prev, { role: "assistant", content: err.message ?? "Something went wrong. Try again." }]);
     } finally {
       setLoading(false);
@@ -267,43 +330,43 @@ export default function MasterChatPage({
   }
 
   return (
-    <div className="flex h-full">
-    <div className="flex flex-col h-full flex-1 max-w-3xl mx-auto px-4 sm:px-6 min-w-0">
-      <div className="flex items-center gap-2.5 py-4 pl-12 md:pl-0 border-b border-slate-200 shrink-0">
-        <div className="w-9 h-9 bg-gradient-to-br from-brand-500 to-brand-700 rounded-lg flex items-center justify-center shadow-sm shadow-brand-600/30 shrink-0">
-          <Brain className="w-4.5 h-4.5 text-white" />
+    <div className={cn("flex h-full", employeeStyles.canvas)}>
+    <div className={cn("flex flex-col h-full flex-1 mx-auto px-4 sm:px-6 min-w-0", employeeStyles.chatColumn)}>
+      <header className={employeeStyles.top}>
+        <span className={employeeStyles.brandIcon}><AudioLines size={19} aria-hidden /></span>
+        <div>
+          <p className={employeeStyles.brandName}>Hawlai</p>
+          <p className={employeeStyles.brandRole}>Your AI business employee</p>
         </div>
-        <div className="flex-1">
-          <p className="text-sm font-semibold text-slate-900">Hawlai — Ask me anything</p>
-          <p className="text-xs text-slate-400">I can generate, save, and prep work across every department. Anything that spends money or sends something live still needs your approval.</p>
-        </div>
-      </div>
+        {(employeeDemo || (workSurface && !thread.length)) && <button type="button" className={employeeStyles.today}
+          onClick={() => {
+            setWorkFocus(({ visit }) => ({ kind: "briefing", visit: visit + 1 }));
+            briefingRef.current?.scrollIntoView({ block: "start" });
+          }}><CalendarDays size={15} aria-hidden /> Today</button>}
+      </header>
 
-      <div className="flex-1 overflow-y-auto py-4 space-y-4">
+      <div className={cn("flex-1 overflow-y-auto pb-4 space-y-4", employeeStyles.scroller)}>
         {thread.length === 0 && (
-          <div className="space-y-4 py-8">
-            <div className="text-center">
-              <Sparkles className="w-6 h-6 text-brand-400 mx-auto mb-2" />
-              <p className="text-sm text-slate-500">Tell me what you need — brand, content, research, strategy, anything.</p>
-            </div>
-            <div className="max-w-md mx-auto space-y-1.5">
-              {EXAMPLES.map((ex, i) => (
-                <button
-                  key={i}
-                  onClick={() => handleSend(ex)}
-                  className="w-full text-left text-sm text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 hover:border-brand-300 hover:bg-brand-500/10 transition-colors"
-                >
-                  {ex}
-                </button>
+          <div className={employeeStyles.welcome}>
+            <h1>What needs doing today?</h1>
+            <p>Tell me what needs attention. I’ll help you find the facts, prepare the next step, and follow it through.</p>
+            <div className={employeeStyles.prompts}>
+              {EXAMPLES.map(({ label, message: prompt }) => (
+                <button key={label} type="button" className={employeeStyles.prompt}
+                  onClick={() => {
+                    if (employeeDemo) {
+                      const kind = matchEmployeeWork(prompt);
+                      setWorkFocus(({ visit }) => ({ kind, visit: visit + 1 }));
+                    } else if (label === "Morning briefing" && workSurface) {
+                      briefingRef.current?.scrollIntoView({ block: "start" });
+                    } else {
+                      setMessage(prompt);
+                      setVoiceDraft(null);
+                      textareaRef.current?.focus();
+                    }
+                  }}>{label}</button>
               ))}
             </div>
-
-            {/* The AI Employee work surface, passed in already rendered
-                from the server. Absent on /chat/[id]: an open
-                conversation is work in progress, and priorities and
-                capability links above a thread you're mid-way through
-                would compete with what you came to do. */}
-            {workSurface}
           </div>
         )}
 
@@ -323,7 +386,13 @@ export default function MasterChatPage({
               {msg.role === "assistant" && msg.artifacts && msg.artifacts.length > 0 && (
                 <div className="w-full space-y-1.5">
                   {msg.artifacts.map((artifact, ai) =>
-                    artifact.kind === "visual" ? (
+                    artifact.browserTask && conversationId && msg.id ? (
+                      <BrowserTaskCard key={ai} task={artifact.browserTask} conversationId={conversationId} messageId={msg.id}
+                        renderReview={(review) => <ArtifactCard reviewOnly reviewProof={review.reviewProof} artifact={{
+                          kind: "record", label: "Review training worksheet", approval: review.approval,
+                          confirm: review.confirm, fields: [{ label: "Preview evidence", value: review.reviewProof.slice(0, 12) }],
+                        }} />} />
+                    ) : artifact.kind === "visual" ? (
                       <VisualArtifactStrip
                         key={ai}
                         artifact={artifact}
@@ -355,8 +424,8 @@ export default function MasterChatPage({
                 className={cn(
                   "rounded-2xl px-4 py-2.5 text-sm leading-relaxed",
                   msg.role === "user"
-                    ? "bg-gradient-to-br from-brand-600 to-brand-700 text-white rounded-tr-sm whitespace-pre-wrap"
-                    : "bg-slate-50 border border-slate-200 text-slate-700 rounded-tl-sm"
+                    ? cn("rounded-tr-sm whitespace-pre-wrap", employeeStyles.userBubble)
+                    : cn("rounded-tl-sm", employeeStyles.assistantBubble)
                 )}
               >
                 {msg.role === "assistant" ? (
@@ -397,8 +466,9 @@ export default function MasterChatPage({
                 )}
               </div>
               )}
-              {msg.role === "assistant" && msg.id && (
+              {msg.role === "assistant" && (msg.id || (!employeeDemo && msg.content)) && (
                 <div className="flex items-center gap-1.5 mt-1 pl-1">
+                  {msg.id && <>
                   <button
                     onClick={() => submitFeedback(i, "up")}
                     className={cn("p-1 rounded transition-colors", msg.feedback === "up" ? "text-green-500" : "text-slate-300 hover:text-slate-500")}
@@ -413,6 +483,8 @@ export default function MasterChatPage({
                   >
                     <ThumbsDown className="w-3 h-3" />
                   </button>
+                  </>}
+                  {!employeeDemo && msg.content && <SpeakReply text={msg.content} language={msg.spokenLanguage} />}
                 </div>
               )}
             </div>
@@ -434,10 +506,15 @@ export default function MasterChatPage({
             </div>
           </div>
         )}
+        <div ref={briefingRef}>
+          {employeeDemo
+            ? <EmployeeWork key={demoStorageScope} focus={workFocus.kind} focusVersion={workFocus.visit} storageScope={demoStorageScope} />
+            : !thread.length && workSurface}
+        </div>
         <div ref={scrollRef} />
       </div>
 
-      <div className="pt-3 pb-4 border-t border-slate-200 shrink-0">
+      <div className={cn("pt-3 border-t border-slate-200 shrink-0", employeeStyles.footer)}>
         {(photo || photoError) && (
           <div className="mb-2 flex items-center gap-2 px-1">
             {photo && (
@@ -451,7 +528,22 @@ export default function MasterChatPage({
             {photoError && <p role="alert" className="text-xs text-red-400">{photoError}</p>}
           </div>
         )}
-        <div className="flex items-end gap-2 bg-slate-50 border border-slate-200 rounded-xl p-1.5 focus-within:ring-2 focus-within:ring-brand-500/30 focus-within:border-brand-400 transition-all">
+        {(businessDocument || readingDocument || documentError) && (
+          <div className="mb-2 flex items-start gap-2 px-1 text-xs text-slate-600">
+            <FileText className="mt-0.5 h-4 w-4 shrink-0" />
+            {documentError && <span role="alert">{documentError}</span>}
+            {readingDocument && <span role="status">Reading document…</span>}
+            {businessDocument && <>
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-medium">{businessDocument.name}</p>
+                <p>{businessDocument.kind === "pdf" ? "Sending shares the PDF with Hawlai’s AI provider for review." : "Tell Hawlai what to check. Findings will appear in this chat."}</p>
+              </div>
+              <button type="button" disabled={loading} onClick={() => setBusinessDocument(null)} aria-label="Remove document"><X className="h-4 w-4" /></button>
+            </>}
+          </div>
+        )}
+        <div className={cn("flex items-end gap-2 p-1.5", employeeStyles.composer)}>
+          {!employeeDemo && <>
           <input
             ref={photoInputRef}
             type="file"
@@ -466,38 +558,65 @@ export default function MasterChatPage({
           <button
             type="button"
             onClick={() => photoInputRef.current?.click()}
-            disabled={loading}
+            disabled={loading || voiceBusy || Boolean(voiceDraft) || Boolean(businessDocument) || readingDocument}
             aria-label="Attach a product photo"
             title="Attach a product photo"
             className="w-9 h-9 shrink-0 flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-lg disabled:opacity-40"
           >
             <Paperclip className="w-4 h-4" />
           </button>
+          <input ref={documentInputRef} type="file" accept=".csv,.xlsx,.pdf" className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              if (file) void attachBusinessDocument(file);
+              event.target.value = "";
+            }} />
+          <button type="button" onClick={() => documentInputRef.current?.click()}
+            disabled={loading || voiceBusy || Boolean(photo) || readingDocument}
+            aria-label="Attach a business document" title="Attach CSV, Excel, or PDF"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 disabled:opacity-40">
+            <FileText className="h-4 w-4" />
+          </button>
+          </>}
           <textarea
             ref={textareaRef}
             value={message}
-            onChange={(e) => setMessage(e.target.value)}
+            onChange={(e) => {
+              setMessage(e.target.value);
+              if (!e.target.value.trim()) setVoiceDraft(null);
+            }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
+                if (voiceBusy) return;
                 if (!loading) (photo ? sendPhoto() : handleSend());
               }
             }}
-            placeholder="Ask me to build, write, research, or plan anything..."
+            placeholder="Message Hawlai…"
+            aria-label="Message Hawlai"
             disabled={loading}
-            autoFocus
             rows={1}
             className="flex-1 px-3 py-2 text-sm bg-transparent focus:outline-none disabled:opacity-50 resize-none max-h-40 overflow-y-auto"
           />
+          {!employeeDemo && <VoiceRecorder disabled={loading || Boolean(photo)} onBusy={setVoiceBusy}
+            onTranscript={(text, language) => {
+              setMessage((draft) => draft.trim() ? `${draft.trimEnd()}\n${text}` : text);
+              setVoiceDraft({ language });
+              textareaRef.current?.focus();
+            }} />}
           <button
+            type="button"
+            aria-label="Send message"
             onClick={() => (photo ? sendPhoto() : handleSend())}
-            disabled={loading || (!photo && message.trim().length < 1)}
-            className="w-9 h-9 shrink-0 flex items-center justify-center bg-gradient-to-b from-brand-600 to-brand-700 text-white rounded-lg disabled:opacity-40"
+            disabled={loading || voiceBusy || readingDocument || (!photo && message.trim().length < 1)}
+            className={cn("w-10 h-10 shrink-0 flex items-center justify-center rounded-xl disabled:opacity-40", employeeStyles.send)}
           >
-            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowUp className="w-5 h-5" />}
           </button>
         </div>
-        <p className="text-[10px] text-slate-400 mt-1.5 px-1">Enter to send, Shift+Enter for a new line</p>
+        {!employeeDemo && <p className={employeeStyles.footerNote}>
+          {voiceDraft ? "Check the transcript before sending, especially names, dates and amounts." : "Hold the mic to speak, or tap to start and stop."}
+        </p>}
       </div>
     </div>
 
@@ -1137,9 +1256,13 @@ export function ArtifactCard({
   artifact,
   onEdit,
   onProduced,
+  reviewOnly = false,
+  reviewProof,
 }: {
   artifact: Artifact;
   onEdit?: (text: string) => void;
+  reviewOnly?: boolean;
+  reviewProof?: string;
   /**
    * What the approval made, handed up so the side panel can stop
    * saying "not made yet" about a thing that now exists.
@@ -1152,7 +1275,8 @@ export function ArtifactCard({
   // Inline approval state. Local to the card because the decision is
   // about THIS message — hoisting it would mean the parent tracking a
   // list of pending approvals it otherwise has no reason to know about.
-  const [decision, setDecision] = useState<"idle" | "working" | "approved" | "rejected" | "error">("idle");
+  const [decision, setDecision] = useState<"idle" | "working" | "approved" | "rejected" | "error" | "reconcile">("idle");
+  const [statusCheck, setStatusCheck] = useState(0);
   const [decisionNote, setDecisionNote] = useState<string | null>(null);
   /**
    * THE PICTURE THE APPROVAL MADE.
@@ -1184,15 +1308,22 @@ export function ArtifactCard({
     fetch(`/api/approvals/${approvalId}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (cancelled || !data || (data.status !== "approved" && data.status !== "rejected")) return;
+        if (cancelled || !data) return;
+        if (data.execution === "in_progress" || data.execution === "needs_reconciliation") {
+          setDecision("reconcile");
+          setDecisionNote(data.execution === "in_progress" ? "Execution started. Check its status shortly."
+            : "The provider outcome is unknown. Check the provider before asking Hawlai to try again.");
+          return;
+        }
+        if (data.status !== "approved" && data.status !== "rejected") return;
         setDecision(data.status);
-        setTone(data.publish?.verified === false ? "warn" : "ok");
+        setTone(data.publish?.verified === false || data.outcome?.verified === false ? "warn" : "ok");
         setDecisionNote(
           data.status === "rejected"
             ? "Rejected — nothing was changed."
             // The stored read-back, so an old card still says what the
             // live page actually served rather than a vaguer claim.
-            : (data.publish?.message ?? "Approved.")
+            : reviewOnly ? "Training review recorded. Submission status: none." : (data.publish?.message ?? data.outcome?.note ?? "Approved.")
         );
       })
       .catch(() => {});
@@ -1200,7 +1331,7 @@ export function ArtifactCard({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [artifact.approval?.id]);
+  }, [artifact.approval?.id, statusCheck]);
 
   async function decide(status: "approved" | "rejected") {
     if (!artifact.approval) return;
@@ -1210,11 +1341,11 @@ export function ArtifactCard({
       const res = await fetch(`/api/approvals/${artifact.approval.id}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
+        body: JSON.stringify({ status, ...(status === "approved" && reviewProof ? { review_proof: reviewProof } : {}) }),
       });
       const data = await res.json();
       if (!res.ok) {
-        setDecision("error");
+        setDecision(data?.execution ? "reconcile" : "error");
         setDecisionNote(data?.error ?? "Couldn't record that.");
         return;
       }
@@ -1243,10 +1374,11 @@ export function ArtifactCard({
       // An unverified write is still a write, so this is not an error —
       // but it must not read as a plain green success either, or the
       // owner walks away believing something nobody confirmed.
-      setTone(status === "approved" && data?.publish?.verified === false ? "warn" : "ok");
+      const receipt = typeof data?.produced?.note === "string" ? data.produced.note : undefined;
+      setTone(status === "approved" && (data?.publish?.verified === false || (receipt && data.produced.verified !== true)) ? "warn" : "ok");
       setDecisionNote(
         status === "approved"
-          ? (data?.publish?.message ?? "Applied to your store.")
+          ? reviewOnly ? "Training review recorded. Submission status: none." : (data?.publish?.message ?? receipt ?? "Approved.")
           : "Rejected — nothing was changed."
       );
       // SHOWN HERE, IN THE CONVERSATION. The route now returns what it
@@ -1347,7 +1479,14 @@ function CardImage({ src, alt }: { src: string; alt: string }) {
       {artifact.confirm && decision !== "approved" && decision !== "rejected" ? (
         <p className="mb-2 text-[11px] leading-snug text-slate-600">{artifact.confirm}</p>
       ) : null}
-      {decision === "approved" || decision === "rejected" ? (
+      {decision === "reconcile" ? (
+        <p className="text-[11px] text-amber-800" role="status">
+          {decisionNote} <button type="button" className="underline" onClick={() => {
+            setDecision("idle");
+            setStatusCheck((last) => last + 1);
+          }}>Check status</button>
+        </p>
+      ) : decision === "approved" || decision === "rejected" ? (
         <p className={`text-[11px] font-medium ${decision !== "approved" || tone === "muted" ? "text-slate-500" : tone === "warn" ? "text-amber-600" : "text-emerald-600"}`}>
           {decisionNote}
         </p>
@@ -1710,9 +1849,11 @@ function CardImage({ src, alt }: { src: string; alt: string }) {
           {artifact.fields && artifact.fields.length > 0 && (
             <dl className="mt-1.5 space-y-0.5">
               {artifact.fields.map((f, i) => (
-                <div key={i} className="flex items-center gap-1.5 text-[11px]">
-                  <dt className="text-slate-400">{f.label}:</dt>
-                  <dd className="text-slate-700 font-medium truncate">{f.value}</dd>
+                <div key={i} className="flex flex-wrap items-baseline gap-x-1.5 text-[11px]">
+                  <dt className="max-w-full break-words text-slate-500">
+                    {f.href?.startsWith("https://") ? <a className="underline" href={f.href} target="_blank" rel="noopener noreferrer">{f.label}</a> : f.label}
+                  </dt>
+                  <dd className="min-w-0 max-w-full whitespace-pre-wrap break-words font-medium text-slate-700">{f.value}</dd>
                 </div>
               ))}
             </dl>

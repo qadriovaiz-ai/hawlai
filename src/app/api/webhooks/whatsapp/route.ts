@@ -242,7 +242,7 @@ async function handleOneMessage(phone: string, text: string, supabase: ReturnTyp
       const outcome = await applyApprovalDecision(
         approval.id,
         { status: reply.decision },
-        { userId: String(dealership.owner_id ?? ""), role: "owner", label: `whatsapp:${phone}` }
+        { userId: String(dealership.owner_id ?? ""), dealershipId: dealership.id, role: "owner", label: `whatsapp:${phone}` }
       );
       const result = await outcome.json().catch(() => ({} as any));
 

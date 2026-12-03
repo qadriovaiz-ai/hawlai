@@ -123,6 +123,6 @@ describe("what the decided card says", () => {
     // decided branch renders a line of text instead.
     expect(card).toMatch(/const \[tone, setTone\] = useState<"ok" \| "warn" \| "muted">/);
     expect(card).toMatch(/tone === "muted" \? "text-slate-500" : tone === "warn" \? "text-amber-600" : "text-emerald-600"/);
-    expect(card).toMatch(/\{decision === "approved" \|\| decision === "rejected" \? \(/);
+    expect(card).toMatch(/decision === "approved" \|\| decision === "rejected" \? \(/);
   });
 });

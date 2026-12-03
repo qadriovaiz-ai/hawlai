@@ -79,6 +79,7 @@ class Query {
   update(fields: Row) { this.op = "update"; this.payload = fields; this.check(Object.keys(fields)); return this; }
   eq(c: string, v: any) { this.filters.push((r) => r[c] === v); return this; }
   in(c: string, vs: any[]) { this.filters.push((r) => vs.includes(r[c])); return this; }
+  is(c: string, v: unknown) { this.filters.push((r) => (r[c] ?? null) === v); return this; }
   not(c: string, op: string, v: any) {
     if (op === "is" && v === null) this.filters.push((r) => r[c] !== null && r[c] !== undefined);
     return this;
@@ -468,7 +469,7 @@ describe("a rejection never rewrites what already happened", () => {
       { params: Promise.resolve({ id: "ap-old" }) }
     );
     expect(res.status).toBe(409);
-    expect((await res.json()).error).toMatch(/already approved .* carried out/i);
+    expect((await res.json()).error).toMatch(/already approved.*stored outcome/i);
     expect(action.status).toBe("executed");
   });
 });

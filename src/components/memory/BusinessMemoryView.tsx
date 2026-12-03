@@ -12,6 +12,13 @@ const CATEGORY_LABELS: Record<string, string> = {
   general: "General",
 };
 
+async function memoryRequest(init?: RequestInit) {
+  const response = await fetch("/api/business-memory", init);
+  const result = await response.json();
+  if (!response.ok) throw new Error(typeof result.error === "string" ? result.error : "Business memory is unavailable.");
+  return result;
+}
+
 export default function BusinessMemoryView() {
   const [memories, setMemories] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -20,25 +27,43 @@ export default function BusinessMemoryView() {
   const [newCategory, setNewCategory] = useState("general");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
+  const [editingVersion, setEditingVersion] = useState<string | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   function load() {
-    fetch("/api/business-memory").then((r) => r.json()).then((d) => setMemories(d.memories ?? [])).finally(() => setLoading(false));
+    memoryRequest().then((d) => setMemories(d.memories ?? []))
+      .catch((error) => setError(error.message)).finally(() => setLoading(false));
   }
   useEffect(load, []);
 
   async function addMemory() {
     if (!newInsight.trim()) return;
-    await fetch("/api/business-memory", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ insight: newInsight, category: newCategory }) });
-    setNewInsight(""); setShowForm(false);
-    load();
+    setError(null);
+    setNotice(null);
+    try {
+      await memoryRequest({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ insight: newInsight, category: newCategory }) });
+      setNewInsight(""); setShowForm(false);
+      setNotice("Memory saved.");
+      load();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "The memory couldn’t be saved.");
+    }
   }
 
   async function saveEdit(id: string) {
     setSavingEdit(true);
+    setError(null);
+    setNotice(null);
     try {
-      await fetch("/api/business-memory", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, insight: editText }) });
+      await memoryRequest({ method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, insight: editText, expectedUpdatedAt: editingVersion }) });
       setEditingId(null);
+      setNotice("Correction saved.");
+      load();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "The correction couldn’t be saved.");
       load();
     } finally {
       setSavingEdit(false);
@@ -46,8 +71,14 @@ export default function BusinessMemoryView() {
   }
 
   async function remove(id: string) {
-    setMemories((prev) => prev.filter((m) => m.id !== id));
-    await fetch("/api/business-memory", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+    setError(null);
+    setNotice(null);
+    try {
+      await memoryRequest({ method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) });
+      load();
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "The memory couldn’t be removed.");
+    }
   }
 
   const byCategory: Record<string, any[]> = memories.reduce((acc: Record<string, any[]>, m: any) => {
@@ -60,9 +91,11 @@ export default function BusinessMemoryView() {
       <div className="card p-4 flex items-start gap-3">
         <Brain className="w-5 h-5 text-brand-400 shrink-0 mt-0.5" />
         <p className="text-xs text-slate-500">
-          These are durable things Master Chat has learned about your business — real patterns, not routine facts. It uses these automatically in every conversation, without you needing to repeat context. Wrong or outdated? Edit or remove it below.
+          Hawlai uses these notes about your business when they’re relevant. Save instructions, preferences, commitments, and decisions here. Edit a note when it changes.
         </p>
       </div>
+      {error && <p className="text-sm text-red-400" role="alert">{error}</p>}
+      {notice && <p className="text-sm text-green-400" role="status">{notice}</p>}
 
       <Card className="space-y-3">
         <div className="flex items-center justify-between">
@@ -99,7 +132,7 @@ export default function BusinessMemoryView() {
               <div key={m.id} className="bg-slate-200 rounded-lg p-3">
                 {editingId === m.id ? (
                   <div className="space-y-2">
-                    <Textarea value={editText} onChange={(e) => setEditText(e.target.value)} rows={2} />
+                    <Textarea aria-label="Correct memory" value={editText} onChange={(e) => setEditText(e.target.value)} rows={2} maxLength={1000} />
                     <div className="flex items-center gap-2">
                       <Button size="sm" onClick={() => saveEdit(m.id)} loading={savingEdit}>{!savingEdit && <Save className="w-3 h-3" />} Save</Button>
                       <Button variant="ghost" size="sm" onClick={() => setEditingId(null)}><X className="w-3 h-3" /> Cancel</Button>
@@ -109,8 +142,8 @@ export default function BusinessMemoryView() {
                   <div className="flex items-start justify-between gap-2">
                     <p className="text-sm text-slate-700 flex-1">{m.insight}</p>
                     <div className="flex items-center gap-2 shrink-0">
-                      <button onClick={() => { setEditingId(m.id); setEditText(m.insight); }} className="text-slate-400 hover:text-brand-500"><Pencil className="w-3.5 h-3.5" /></button>
-                      <button onClick={() => remove(m.id)} className="text-slate-400 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
+                      <button aria-label="Edit memory" onClick={() => { setEditingId(m.id); setEditText(m.insight); setEditingVersion(m.updated_at ?? null); }} className="text-slate-400 hover:text-brand-500"><Pencil className="w-3.5 h-3.5" /></button>
+                      <button aria-label="Remove memory" onClick={() => remove(m.id)} className="text-slate-400 hover:text-red-400"><Trash2 className="w-3.5 h-3.5" /></button>
                     </div>
                   </div>
                 )}

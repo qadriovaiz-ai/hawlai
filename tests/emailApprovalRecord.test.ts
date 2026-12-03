@@ -38,14 +38,21 @@ function db(): any {
     let op = "select";
     let values: Row = {};
     const filters: [string, any][] = [];
-    const rows = () => (tables[table] ?? []).filter((r) => filters.every(([k, v]) => r[k] === undefined || r[k] === v));
+    const rows = () => (tables[table] ?? []).filter((r) => filters.every(([k, v]) =>
+      k === "action_details" ? JSON.stringify(r[k]) === v : r[k] === undefined || r[k] === v));
+    const result = () => {
+      if (op === "insert") return { id: table + "-1", ...values };
+      const row = rows()[0];
+      if (row && op === "update" && table === "pending_approvals") Object.assign(row, values);
+      return row ? { ...row } : null;
+    };
     const api: any = {
-      select: () => api, order: () => api, limit: () => api, in: () => api, is: () => api, gte: () => api,
+      select: () => api, order: () => api, limit: () => api, in: () => api, is: (k: string, v: unknown) => api.eq(k, v), gte: () => api,
       eq: (k: string, v: any) => (filters.push([k, v]), api),
       insert: (v: Row) => ((op = "insert"), (values = v), writes.push({ table, values: v }), api),
       update: (v: Row) => ((op = "update"), (values = v), writes.push({ table, values: v }), api),
-      single: async () => ({ data: op === "insert" ? { id: `${table}-1`, ...values } : rows()[0] ?? null, error: null }),
-      maybeSingle: async () => ({ data: op === "insert" ? { id: `${table}-1`, ...values } : rows()[0] ?? null, error: null }),
+      single: async () => ({ data: result(), error: null }),
+      maybeSingle: async () => ({ data: result(), error: null }),
       then: (res: any, rej: any) => Promise.resolve({ data: op === "select" ? rows() : [], error: null }).then(res, rej),
     };
     return api;

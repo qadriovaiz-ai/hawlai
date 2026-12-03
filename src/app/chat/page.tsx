@@ -1,11 +1,18 @@
-import MasterChatPage from "@/components/chat/MasterChatPage";
-import AiEmployeeHome from "@/components/chat/AiEmployeeHome";
+import MasterChatPage from '@/components/chat/MasterChatPage';
+import { previewSettings } from '@/lib/previewIsolation.mjs';
+import { createHash } from 'node:crypto';
+import { headers } from 'next/headers';
+import { notFound } from 'next/navigation';
 
-// AI Employee — the work surface plus the Master Brain chat.
-//
-// The surface is rendered here, on the server, and handed to the chat
-// as a prop. Only this route gets it; /chat/[id] renders the same
-// component without it, so an open conversation stays pure chat.
-export default function ChatPage() {
-  return <MasterChatPage workSurface={<AiEmployeeHome />} />;
+export const dynamic = 'force-dynamic';
+
+export default async function ChatPage() {
+  const settings = previewSettings(process.env);
+  if (!settings) notFound();
+  if (settings.mode === 'local') return <MasterChatPage employeeDemo />;
+
+  const user = (await headers()).get('x-hawl-preview-user');
+  if (!user || !settings.users.includes(user)) notFound();
+  const scope = createHash('sha256').update(user).digest('hex').slice(0, 24);
+  return <MasterChatPage employeeDemo demoStorageScope={scope} />;
 }

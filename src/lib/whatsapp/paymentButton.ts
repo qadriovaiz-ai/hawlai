@@ -101,7 +101,7 @@ export async function handlePaymentTap(
     const outcome = await applyApprovalDecision(
       String(card.id),
       { status: "approved" },
-      { userId: String(business.owner_id ?? ""), role: "owner", label: `whatsapp:${phone}` }
+      { userId: String(business.owner_id ?? ""), dealershipId: business.id, role: "owner", label: `whatsapp:${phone}` }
     );
     const result = await outcome.json().catch(() => ({} as any));
     if (!outcome.ok) return `Couldn't confirm order ${ref}: ${result?.error ?? "something went wrong"}`;

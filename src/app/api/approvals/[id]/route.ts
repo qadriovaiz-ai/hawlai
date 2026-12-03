@@ -14,6 +14,7 @@ import { humanizeActionType } from "@/lib/approvalLabels";
 import { logAuditEvent } from "@/lib/audit/logAuditEvent";
 import { setCampaignStatus } from "@/lib/ads/campaignStatus";
 import { adsTokenFor } from "@/lib/ads/metaToken";
+import { approvalExecutionState } from "@/lib/approvals/executionClaim";
 
 
 /**
@@ -36,7 +37,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   const service = createServiceClient();
-  const { data: approval } = await service.from("pending_approvals").select("id, dealership_id, status").eq("id", id).maybeSingle();
+  const { data: approval } = await service.from("pending_approvals").select("id, dealership_id, status, result_details").eq("id", id).maybeSingle();
   if (!approval) return NextResponse.json({ error: "Approval not found" }, { status: 404 });
 
   // Same authorization shape as PATCH below: the owner, or a genuinely
@@ -56,12 +57,16 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     .maybeSingle();
 
   const verification = (action?.platform_response as any)?.verification ?? null;
+  const outcome = approval.status === "approved" && !action && typeof approval.result_details?.note === "string"
+    ? { note: approval.result_details.note, verified: approval.result_details.verified === true } : null;
   return NextResponse.json({
     status: approval.status,
+    execution: approvalExecutionState(approval.status, approval.result_details),
+    outcome,
     publish: action
       ? { status: action.status, ...(verification ? { verified: Boolean(verification.verified), message: String(verification.message) } : {}) }
       : null,
-  });
+  }, { headers: { "Cache-Control": "no-store" } });
 }
 
 export async function PATCH(
@@ -73,7 +78,8 @@ export async function PATCH(
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  const body = await request.json();
+  const body = await request.json().catch(() => null);
+  if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid approval decision" }, { status: 400 });
 
   // WHO IS DECIDING — resolved here, where the session is, and nowhere
   // else. H1 moved the decision itself into applyApprovalDecision so
@@ -99,11 +105,13 @@ export async function PATCH(
     // membership, since an agency team member can be on multiple
     // teams at once.
     const { data: teamMember } = await supabase.from("team_members").select("role").eq("user_id", user.id).eq("dealership_id", owned.dealership_id).eq("status", "active").maybeSingle();
-    role = (teamMember?.role as ApprovalRole) ?? "viewer"; // not a member of THIS dealership at all = no authority, same as viewer
+    if (!teamMember) return NextResponse.json({ error: "Approval not found" }, { status: 404 });
+    role = (teamMember.role as ApprovalRole) ?? "viewer";
   }
 
   return applyApprovalDecision(id, body, {
     userId: user.id,
+    dealershipId: owned.dealership_id,
     role,
     label: `user:${user.id}`,
   });

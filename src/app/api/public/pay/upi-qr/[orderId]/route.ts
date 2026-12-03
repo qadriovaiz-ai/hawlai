@@ -11,7 +11,7 @@
 // the customer.
 //
 // ONE ANSWER FOR EVERY REFUSAL — 404, the same body. An order that does
-// not exist, a website order, one already paid or cancelled, a business
+// not exist, an order outside the Instagram payment flow, a business
 // that switched Seller Mode off or cleared its UPI ID: none of them is
 // told apart, so the route cannot be used to learn which ids are real.
 
@@ -38,9 +38,8 @@ export async function GET(_request: Request, { params }: { params: Promise<{ ord
   // database is not mistaken, in the logs, for a customer with a bad link.
   if (error) return new Response("Couldn't read the order.", { status: 500, headers: { "Cache-Control": "no-store" } });
 
-  // ONLY AN UNPAID DM ORDER. A website order pays at checkout; a paid one
-  // must not be offered a second way to pay; a cancelled one is over.
-  if (!order || order.channel === "website" || order.payment_status === "paid" || order.status === "cancelled") {
+  // Match the orders the seller can confirm through the Instagram payment flow.
+  if (!order || order.channel !== "instagram" || order.payment_status !== "pending" || order.status !== "new") {
     return notFound();
   }
 

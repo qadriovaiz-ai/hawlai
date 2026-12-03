@@ -51,12 +51,12 @@ describe("1. registered in every place, or not at all", () => {
     expect(entry.status).toBe("live");
   });
 
-  it("the three went in together, appended, for the prompt cache", () => {
+  it("keeps the three Shopify tools in their established order", () => {
     // Each fingerprint change invalidates the cached prefix and every
     // chat turn pays full price until it warms. Three commits would
     // have paid that three times for one approved change.
     const names = (TOOLS as any[]).map((t) => t.name);
-    expect(names.slice(-3)).toEqual([...NEW_TOOLS]);
+    expect(names.filter((name) => (NEW_TOOLS as readonly string[]).includes(name))).toEqual([...NEW_TOOLS]);
   });
 });
 

@@ -150,6 +150,22 @@ describe("transcribing", () => {
     expect(logged).toEqual([[ctx.supabase, "biz-1", "whatsapp_voice_note", 400, 20]]);
   });
 
+  it.each([
+    ["hi", "नेहा से 12 दिसंबर को ₹2,450 की रसीद पूछो।"],
+    ["en", "Ask Neha about invoice A-29 on 12 December for ₹2,450."],
+    ["hinglish", "Neha से order A-29 का ₹2,450 check करवाओ।"],
+  ])("keeps web %s language and business details in the transcript", async (language, heard) => {
+    gemini({ clear: true, heard, language });
+    const wav = { ...audio, mimeType: "audio/wav" };
+    expect(await transcribeVoiceNote(wav, ctx, { surface: "web", signal: new AbortController().signal }))
+      .toEqual({ ok: true, text: heard, language });
+    expect(logged).toEqual([[ctx.supabase, "biz-1", "web_voice_note", 400, 20]]);
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(String(url)).not.toContain("key=");
+    expect(new Headers(init?.headers).get("x-goog-api-key")).toBe("test-key");
+    expect(String(init?.body)).toContain("Do not resolve");
+  });
+
   it("ANYTHING SHORT OF clear: true IS UNCLEAR — nothing is acted on", async () => {
     for (const reply of [{ clear: false, heard: "haan" }, { heard: "haan" }, { clear: "yes", heard: "haan" }, { clear: true, heard: "   " }]) {
       gemini(reply);

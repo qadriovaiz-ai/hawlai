@@ -223,11 +223,11 @@ describe("4. THE MODEL READS THE RESULT BACK", () => {
     expect(b).toMatch(/select\("id, status, result_details"\)/);
   });
 
-  it("ONLY APPROVED ROWS COUNT", () => {
-    // A pending card has produced nothing yet and a rejected one never
-    // will. Reading either as a result is the model announcing work
-    // that did not happen.
-    expect(recallBlock()).toMatch(/if \(row\.status !== "approved"\) continue/);
+  it("pending and rejected records carry a decision state without any evidence", () => {
+    const b = recallBlock();
+    expect(b).toMatch(/if \(row\.status !== "approved"\)/);
+    expect(b).toContain('state: row.status, evidence: ""');
+    expect(b.indexOf("continue;")).toBeLessThan(b.indexOf("const details = row.result_details"));
   });
 
   it("scoped to this business as well as to these ids", () => {
@@ -249,18 +249,15 @@ describe("4. THE MODEL READS THE RESULT BACK", () => {
     expect(b).not.toMatch(/JSON\.stringify\(row\.result_details\)/);
   });
 
-  it("THE LINE SAYS DONE, and says what an absent mark means", () => {
-    // Both directions in one sentence. "Done" stops a second charge;
-    // the absence of it stops the model reporting work it only offered.
+  it("distinguishes approval, simulated results, and verified work", () => {
     const b = recallBlock();
-    expect(b).toMatch(/DONE, it produced:/);
-    expect(b).toMatch(/has already been carried out/);
-    expect(b).toMatch(/do NOT tell him it is finished/);
+    expect(b).toContain("Approval alone does not prove execution");
+    expect(b).toContain('record.simulated === true ? "simulated result"');
+    expect(b).toContain('record.verified === true ? "result verified"');
+    expect(b).toContain("Never repeat an action whose outcome is uncertain");
   });
 
-  it("an approval with an empty result adds no DONE mark", () => {
-    // Default '{}' means "produced nothing recorded", and claiming a
-    // result from it would be inventing one.
-    expect(recallBlock()).toMatch(/if \(pairs\) produced\.set\(/);
+  it("does not infer verification from an empty or unverified result", () => {
+    expect(recallBlock()).toContain("approved; external verification not recorded");
   });
 });

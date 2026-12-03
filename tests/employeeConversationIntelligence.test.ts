@@ -101,7 +101,7 @@ describe("runMasterBrainChat carries the Phase 1 improved employee conversation 
   const brain = code("src/lib/agents/masterBrainV2.ts");
 
   it("builds an employeeSection from the detected language", () => {
-    expect(brain).toMatch(/const employeeLanguage = detectConversationLanguage\(message\)/);
+    expect(brain).toMatch(/const detectedLanguage = detectConversationLanguage\(message\)/);
     expect(brain).toMatch(/const employeeSection = `/);
   });
 

@@ -20,7 +20,11 @@ function db() {
     const api: any = {
       select: () => api, gte: () => api, lt: () => api, order: () => api, limit: () => api, not: () => api, is: () => api, in: () => api, or: () => api, neq: () => api,
       eq: (k: string, v: any) => (filters.push((r) => r[k] === undefined || r[k] === v), api),
-      ilike: (k: string, p: string) => (filters.push((r) => String(r[k] ?? "").toLowerCase() === p.replace(/\\(.)/g, "$1").toLowerCase()), api),
+      ilike: (k: string, p: string) => (filters.push((r) => {
+        const value = String(r[k] ?? "").toLowerCase();
+        const pattern = p.replace(/\\(.)/g, "$1").toLowerCase();
+        return pattern.startsWith("%") && pattern.endsWith("%") ? value.includes(pattern.slice(1, -1)) : value === pattern;
+      }), api),
       insert: (row: Row) => ((insertRow = row), inserted.push({ table, row }), api),
       upsert: () => api, update: () => api,
       // An inserted row comes back WITH AN ID, because chat now writes a
@@ -191,6 +195,52 @@ describe("the card", () => {
     expect(JSON.parse(toolResult.content)).toMatchObject({ proposed: true, to: "asha@example.com" });
     expect(turn.artifacts.find((a: any) => a.emailPreview)?.emailPreview?.html).toContain("<html");
     expect(sendDealerEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe("reviewed voice instructions", () => {
+  it("requires a real approval card for team email even though typed team email sends directly", async () => {
+    const input = { recipient: "priya@candle.example", subject: "12 December payment check", body: "Priya, please check ₹2,450 for order A-29." };
+    const result = await executeTool(db(), CTX, "send_email", input, "", null, null, [], true);
+    expect(sendDealerEmail).not.toHaveBeenCalled();
+    expect(inserted).toHaveLength(1);
+    expect(inserted[0].row).toMatchObject({ action_type: "send_email",
+      action_details: { to: input.recipient, subject: input.subject, body: input.body, recipient_kind: "team" } });
+    const card = extractArtifact("send_email", input, result);
+    expect(card?.approval?.id).toBeTruthy();
+    expect(card?.emailPreview?.text).toBe(input.body);
+  });
+
+  it("prepares a scoped phone call and never runs an ungated switch from voice", async () => {
+    tables.leads[0].phone = "9000000000";
+    const result = await executeTool(db(), CTX, "trigger_call", { leadName: "Asha" }, "", null, null, [], true);
+    expect(extractArtifact("trigger_call", {}, result)?.approval?.id).toBeTruthy();
+    expect(inserted[0].row).toMatchObject({ dealership_id: "d1", action_type: "place_outbound_call",
+      action_details: { lead_id: "L1", lead_name: "Asha" } });
+    expect(await executeTool(db(), CTX, "pause_meta_campaign", {}, "", null, null, [], true)).toHaveProperty("error");
+    expect(inserted).toHaveLength(1);
+  });
+
+  it("does not pick a teammate when the voice request leaves a shared role ambiguous", async () => {
+    const ctx = { ...CTX, team: [
+      { id: "p1", role: "sales", email: "priya@candle.example" }, { id: "p2", role: "sales", email: "neha@candle.example" },
+    ] };
+    const task = { role: "sales", title: "Check order", brief: "Check ₹2,450 for order A-29 on 12 December." };
+    expect(await executeTool(db(), ctx, "assign_task", task, "", null, null, [], true)).toMatchObject({ needs_clarification: true });
+    expect(inserted).toEqual([]);
+    expect(await executeTool(db(), ctx, "assign_task", { ...task, assigneeEmail: "neha@candle.example" }, "", null, null, [], true))
+      .toMatchObject({ success: true, assignedTo: "neha@candle.example" });
+    expect(inserted[0].row).toMatchObject({ assigned_to: "p2", brief: task.brief });
+  });
+
+  it("will not interpret spoken approval or a spoken code as a decision", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const turn = await runMasterBrainChat(db(), "d1", [], "haan 3A4F", null, "web", { language: "hinglish" });
+    expect(turn.reply).toContain("approval card");
+    expect(turn.toolsUsed).toEqual([]);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(inserted).toEqual([]);
   });
 });
 

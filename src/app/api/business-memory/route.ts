@@ -37,7 +37,8 @@ export async function GET() {
   const dealershipId = await getDealership(supabase, user.id);
   if (!dealershipId) return NextResponse.json({ error: "No dealership" }, { status: 400 });
 
-  const { data } = await supabase.from("business_memory").select("*").eq("dealership_id", dealershipId).order("created_at", { ascending: false });
+  const { data, error } = await supabase.from("business_memory").select("*").eq("dealership_id", dealershipId).order("created_at", { ascending: false });
+  if (error) return NextResponse.json({ error: "Business memory couldn’t be loaded." }, { status: 503 });
   return NextResponse.json({ memories: data ?? [] });
 }
 
@@ -52,7 +53,8 @@ export async function POST(request: Request) {
   if (!dealershipId) return NextResponse.json({ error: "No dealership" }, { status: 400 });
 
   const body = await request.json();
-  if (!body.insight?.trim()) return NextResponse.json({ error: "insight required" }, { status: 400 });
+  if (typeof body.insight !== "string" || !body.insight.trim()) return NextResponse.json({ error: "insight required" }, { status: 400 });
+  if (body.insight.length > 1000) return NextResponse.json({ error: "Enter a memory of up to 1,000 characters." }, { status: 400 });
 
   // Best effort on the way IN: "remember this" should not fail because a
   // category came through slightly off. But the caller is told where it
@@ -63,7 +65,7 @@ export async function POST(request: Request) {
   const { data, error } = await supabase.from("business_memory").insert({
     dealership_id: dealershipId, category, insight: body.insight.trim(), source: "manual",
   }).select().single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (error || !data?.id) return NextResponse.json({ error: "The memory couldn’t be saved." }, { status: 500 });
   return NextResponse.json({
     success: true,
     memory: data,
@@ -78,8 +80,12 @@ export async function PATCH(request: Request) {
   const dealershipId = await getDealership(supabase, user.id);
   if (!dealershipId) return NextResponse.json({ error: "No dealership" }, { status: 400 });
 
-  const { id, insight, category } = await request.json();
-  if (!id) return NextResponse.json({ error: "id required" }, { status: 400 });
+  const { id, insight, category, expectedUpdatedAt } = await request.json();
+  if (typeof id !== "string" || !id.trim()) return NextResponse.json({ error: "id required" }, { status: 400 });
+  if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== null &&
+      (typeof expectedUpdatedAt !== "string" || !Number.isFinite(Date.parse(expectedUpdatedAt)))) {
+    return NextResponse.json({ error: "Invalid memory version." }, { status: 400 });
+  }
 
   // CHECKED BEFORE THE WRITE, not by the database afterwards.
   //
@@ -99,19 +105,28 @@ export async function PATCH(request: Request) {
   }
   // An empty insight is an empty memory. POST has always refused one;
   // the edit path would happily blank an existing row.
-  if (insight !== undefined && !String(insight).trim()) {
-    return NextResponse.json({ error: "A memory can't be empty — delete it instead if it's no longer true." }, { status: 400 });
+  if (insight !== undefined && (typeof insight !== "string" || !insight.trim() || insight.length > 1000)) {
+    return NextResponse.json({ error: "A memory can't be empty or longer than 1,000 characters." }, { status: 400 });
   }
 
   const update: any = { updated_at: new Date().toISOString() };
-  if (insight !== undefined) update.insight = String(insight).trim();
+  if (insight !== undefined) {
+    update.insight = insight.trim();
+    update.source = "manual";
+  }
   if (category !== undefined) update.category = category;
 
   // Scoped to this business on the way in, and the row count checked on
   // the way out: an id belonging to someone else matches nothing, which
   // Supabase reports as a success with no rows.
-  const { data, error } = await supabase.from("business_memory").update(update).eq("id", id).eq("dealership_id", dealershipId).select("id");
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  let query = supabase.from("business_memory").update(update).eq("id", id).eq("dealership_id", dealershipId);
+  if (expectedUpdatedAt !== undefined) query = expectedUpdatedAt === null
+    ? query.is("updated_at", null) : query.eq("updated_at", expectedUpdatedAt);
+  const { data, error } = await query.select("id");
+  if (error) return NextResponse.json({ error: "The correction couldn’t be saved." }, { status: 500 });
+  if (expectedUpdatedAt !== undefined && !data?.length) {
+    return NextResponse.json({ error: "This memory has changed or isn’t available. Refresh before editing again." }, { status: 409 });
+  }
   if (!data || data.length === 0) return NextResponse.json({ error: "That memory isn't one of yours, or it's already been deleted." }, { status: 404 });
   return NextResponse.json({ success: true });
 }

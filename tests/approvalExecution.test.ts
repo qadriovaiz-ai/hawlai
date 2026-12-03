@@ -21,18 +21,25 @@ function db() {
     let op = "select";
     let values: Row = {};
     const filters: [string, any][] = [];
-    const rows = () => (tables[table] ?? []).filter((r) => filters.every(([k, v]) => r[k] === undefined || r[k] === v));
+    const rows = () => (tables[table] ?? []).filter((r) => filters.every(([k, v]) =>
+      k === "action_details" ? JSON.stringify(r[k]) === v : r[k] === undefined || r[k] === v));
+    const result = () => {
+      if (op === "insert") return { id: "approval-1", ...values };
+      const row = rows()[0];
+      if (row && op === "update" && table === "pending_approvals") Object.assign(row, values);
+      return row ? { ...row } : null;
+    };
     const api: any = {
       select: () => api, eq: (k: string, v: any) => (filters.push([k, v]), api),
-      gte: () => api, lt: () => api, order: () => api, limit: () => api, not: () => api, is: () => api, in: () => api, ilike: () => api,
+      gte: () => api, lt: () => api, order: () => api, limit: () => api, not: () => api, is: (k: string, v: unknown) => api.eq(k, v), in: () => api, ilike: () => api,
       insert: (v: Row) => ((op = "insert"), (values = v), inserted.push({ table, values: v }), api),
       // S7/P5 writes the granted level with an upsert, so the double
       // has to take one. Recorded as an insert, because what the test
       // asks is "what row did approving produce".
       upsert: (v: Row) => ((op = "insert"), (values = v), inserted.push({ table, values: v }), api),
       update: (v: Row) => ((op = "update"), (values = v), updated.push({ table, values: v }), api),
-      single: async () => ({ data: op === "insert" ? { id: "approval-1", ...values } : rows()[0] ?? null, error: null }),
-      maybeSingle: async () => ({ data: op === "insert" ? { id: "approval-1", ...values } : rows()[0] ?? null, error: null }),
+      single: async () => ({ data: result(), error: null }),
+      maybeSingle: async () => ({ data: result(), error: null }),
       then: (res: any, rej: any) => Promise.resolve({ data: op === "select" ? rows() : [], error: null }).then(res, rej),
     };
     return api;
@@ -246,19 +253,14 @@ describe("approving is what performs the action", () => {
     }];
     triggerVapiCall.mockClear();
     expect((await approve("ap-twice")).status).toBe(200);
-    // Production after the first approve: the row is marked.
-    tables.pending_approvals[0].status = "approved";
+    expect(tables.pending_approvals[0].status).toBe("approved");
     const again = await approve("ap-twice");
     expect(again.status).toBe(409);
     expect(triggerVapiCall.mock.calls).toHaveLength(1);
     expect((await again.json()).error).toMatch(/already approved/i);
   });
 
-  it("AND A CARD WHOSE SEND FAILED CAN STILL BE APPROVED AGAIN", async () => {
-    // THE OTHER HALF, and the reason the guard reads the ROW rather
-    // than remembering the click. Every branch that fails returns
-    // without marking the row, so a genuine failure leaves it pending —
-    // and a guard that refused on "has been attempted" would strand it.
+  it("preserves the execution claim after an ambiguous provider timeout", async () => {
     tables.pending_approvals = [{
       id: "ap-retry", dealership_id: "d1", status: "pending",
       action_type: "place_outbound_call", action_details: { lead_id: "lead-1", lead_name: "Asha" }, amount: null,
@@ -267,8 +269,8 @@ describe("approving is what performs the action", () => {
     triggerVapiCall.mockImplementationOnce(async () => ({ success: false, error: "Vapi timed out" }) as any);
     expect((await approve("ap-retry")).status).toBe(500);
     expect(tables.pending_approvals[0].status).toBe("pending");
-    expect((await approve("ap-retry")).status).toBe(200);
-    expect(triggerVapiCall.mock.calls).toHaveLength(2);
+    expect((await approve("ap-retry")).status).toBe(409);
+    expect(triggerVapiCall.mock.calls).toHaveLength(1);
   });
 
   it("AND A REJECTED CARD IS NOT APPROVED AFTERWARDS", async () => {
@@ -306,7 +308,7 @@ describe("approving is what performs the action", () => {
     expect(triggerVapiCall).not.toHaveBeenCalled();
     // And the approval is NOT marked approved: a failed action must not
     // leave a row claiming it succeeded.
-    expect(updated.find((u) => u.table === "pending_approvals")).toBeUndefined();
+    expect(tables.pending_approvals[0].status).toBe("pending");
   });
 
   it("A VIDEO IS PUBLISHED ONLY AFTER APPROVAL", async () => {
@@ -333,7 +335,8 @@ describe("approving is what performs the action", () => {
     // must not produce a second row.
     inserted = [];
     tables.discount_codes = [{ id: "dc-1", dealership_id: "d1", code: "DIWALI10" }];
-    const again = await approve("ap-3");
+    tables.pending_approvals.push({ ...tables.pending_approvals[0], id: "ap-3-fresh", status: "pending", reviewed_at: null, result_details: {} });
+    const again = await approve("ap-3-fresh");
     expect(again.status).toBe(400);
     expect(inserted.filter((i) => i.table === "discount_codes")).toEqual([]);
   });

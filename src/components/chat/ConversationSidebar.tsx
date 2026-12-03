@@ -43,7 +43,7 @@ export default function ConversationSidebar({ dealershipName }: { dealershipName
           The sidebar itself is hidden off-screen on mobile until this opens it. */}
       <button
         onClick={() => setMobileOpen(true)}
-        className="md:hidden fixed top-3 left-3 z-30 p-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-700 shadow-sm"
+        className="md:hidden fixed top-3 left-3 z-30 p-2 rounded-lg bg-[#f3f6ef] border border-[#dce5da] text-[#315642]"
         aria-label="Open conversation list"
       >
         <PanelLeft className="w-5 h-5" />
@@ -59,43 +59,43 @@ export default function ConversationSidebar({ dealershipName }: { dealershipName
       )}
 
       <div
-        className={`w-64 h-screen bg-slate-50 flex flex-col shrink-0 fixed inset-y-0 left-0 z-40 transition-transform duration-200 ease-out
+        className={`w-60 h-[100dvh] bg-[#f1f4ed] border-r border-[#dde5da] flex flex-col shrink-0 fixed inset-y-0 left-0 z-40 transition-transform duration-200 ease-out
           ${mobileOpen ? "translate-x-0" : "-translate-x-full"}
           md:static md:translate-x-0 md:z-auto`}
       >
-      <div className="p-3 border-b border-slate-200">
+      <div className="p-3 border-b border-[#dde5da]">
         <div className="flex items-center justify-between">
           <Link href="/chat" className="flex items-center gap-2 px-2 py-2">
             <div className="w-6 h-6 rounded-md overflow-hidden shrink-0">
               <Image src="/logo-icon.png" alt="Hawlai" width={24} height={24} className="w-full h-full object-cover" />
             </div>
-            <span className="text-sm font-bold text-white">Hawlai</span>
+            <span className="text-sm font-bold text-[#172d24]">Hawlai</span>
           </Link>
           <button
             onClick={() => setMobileOpen(false)}
-            className="md:hidden p-2 text-slate-500 hover:text-white"
+            className="md:hidden p-2 text-[#53645a] hover:text-[#172d24]"
             aria-label="Close conversation list"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
-        <button onClick={handleNewChat} className="w-full mt-2 flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-300 text-slate-800 text-sm hover:bg-slate-200 transition-colors">
+        <button onClick={handleNewChat} className="w-full mt-2 flex items-center gap-2 px-3 py-2 rounded-lg border border-[#d4dfd0] text-[#284c39] text-sm font-medium hover:bg-[#e5eee2] transition-colors">
           <Plus className="w-4 h-4" /> New chat
         </button>
       </div>
 
       <div className="flex-1 overflow-y-auto py-2 px-2 space-y-0.5">
         {loading ? (
-          <div className="flex items-center justify-center py-8"><Loader2 className="w-4 h-4 animate-spin text-slate-500" /></div>
+          <div className="flex items-center justify-center py-8"><Loader2 className="w-4 h-4 animate-spin text-[#53645a]" /></div>
         ) : conversations.length === 0 ? (
-          <p className="text-xs text-slate-500 text-center py-8 px-2">No conversations yet — say hi!</p>
+          <p className="text-xs text-[#53645a] px-3 py-4">No conversations yet</p>
         ) : (
           conversations.map((c) => (
             <Link
               key={c.id}
               href={`/chat/${c.id}`}
               className={`group flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm truncate transition-colors ${
-                activeId === c.id ? "bg-slate-200 text-white" : "text-slate-700 hover:bg-slate-200/60"
+                activeId === c.id ? "bg-[#e1ebdf] text-[#214d39]" : "text-[#43584b] hover:bg-[#e5eee2]"
               }`}
             >
               <MessageSquare className="w-3.5 h-3.5 shrink-0 opacity-60" />
@@ -108,11 +108,11 @@ export default function ConversationSidebar({ dealershipName }: { dealershipName
         )}
       </div>
 
-      <div className="p-3 border-t border-slate-200">
-        <button onClick={() => setMenuOpen(true)} className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm text-slate-700 hover:bg-slate-200/60 transition-colors">
+      <div className="p-3 border-t border-[#dde5da]">
+        <button onClick={() => setMenuOpen(true)} className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-sm text-[#43584b] hover:bg-[#e5eee2] transition-colors">
           <Menu className="w-4 h-4" /> Main Menu
         </button>
-        <p className="text-xs text-slate-400 px-2.5 pt-1 truncate">{dealershipName}</p>
+        <p className="text-xs text-[#53645a] px-2.5 pt-1 truncate">{dealershipName}</p>
       </div>
       {menuOpen && <MainMenuPanel onClose={() => setMenuOpen(false)} />}
       </div>

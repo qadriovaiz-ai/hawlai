@@ -34,6 +34,7 @@ import { logAuditEvent } from "@/lib/audit/logAuditEvent";
 import { setCampaignStatus } from "@/lib/ads/campaignStatus";
 import { accountHealthFor } from "@/lib/ads/adAccountLimits";
 import { adsTokenFor } from "@/lib/ads/metaToken";
+import { approvalExecutionState, claimApprovalExecution, EXECUTION_RECONCILIATION, needsExecutionClaim } from "./executionClaim";
 
 /**
  * WHO IS DECIDING, established by the caller before this is reached.
@@ -52,6 +53,7 @@ export type ApprovalActor = {
    * really is the one deciding.
    */
   userId: string;
+  dealershipId: string;
   role: ApprovalRole;
   /**
    * What the audit trail says. "user:<id>" from the dashboard,
@@ -90,7 +92,7 @@ export type ApprovalActor = {
  */
 export async function applyApprovalDecision(
   id: string,
-  body: { status: string; rejection_reason?: string | null; modified_details?: any },
+  body: { status: string; rejection_reason?: string | null; modified_details?: any; review_proof?: string },
   actor: ApprovalActor
 ): Promise<NextResponse> {
   const { status, rejection_reason, modified_details } = body;
@@ -163,7 +165,7 @@ export async function applyApprovalDecision(
       console.error(`[approvals] could not record what ${id} produced: ${resultError.message}`);
     }
   };
-  const { data: approval } = await service.from("pending_approvals").select("*").eq("id", id).single();
+  const { data: approval } = await service.from("pending_approvals").select("*").eq("id", id).eq("dealership_id", actor.dealershipId).single();
   if (!approval) return NextResponse.json({ error: "Approval not found" }, { status: 404 });
 
   const { data: dealership } = await service.from("dealerships").select("owner_id, approval_threshold").eq("id", approval.dealership_id).single();
@@ -215,12 +217,18 @@ export async function applyApprovalDecision(
       {
         error:
           approval.status === "approved"
-            ? "You already approved this one and it was carried out then, so nothing was done again."
+            ? "You already approved this one. Check its stored outcome before starting another action."
             : `This card was already ${approval.status}, so nothing was done.`,
         already: approval.status,
       },
       { status: 409 }
     );
+  }
+  const execution = approvalExecutionState(approval.status, approval.result_details);
+  if (execution) return NextResponse.json({ error: EXECUTION_RECONCILIATION, execution }, { status: 409 });
+  if (status === "approved" && approval.action_type === "review_browser_form" &&
+      (!body.review_proof || body.review_proof !== approval.action_details?.reviewProof)) {
+    return NextResponse.json({ error: "This worksheet differs from the preview. Open the current preview before approving." }, { status: 409 });
   }
 
   // TOO OLD TO APPROVE — 24 hours, the founder's decision of 29 Nov 2026
@@ -236,8 +244,19 @@ export async function applyApprovalDecision(
   //
   // Rejecting an old card is still allowed: saying no is never the slow path.
   if (status === "approved" && approval.action_type !== "confirm_dm_payment" && isPastExpiry(approval.created_at)) {
-    const said = await expireApprovalNow(service, String(id));
-    return NextResponse.json({ error: said, already: "expired" }, { status: 409 });
+    const closed = await expireApprovalNow(service, String(id));
+    return NextResponse.json({ error: closed.message, ...(closed.expired && { already: "expired" }) }, { status: 409 });
+  }
+  // A started non-idempotent call keeps its claim until its outcome is recorded.
+  // Provider timeouts and worker interruptions require reconciliation before any retry.
+  let claimedAt: string | null = null;
+  if (status === "approved" && needsExecutionClaim(approval.action_type, approval.action_details)) {
+    claimedAt = new Date().toISOString();
+    const claim = await claimApprovalExecution(service, approval, claimedAt);
+    if (claim !== "claimed") return NextResponse.json({
+      error: claim === "conflict" ? "The approval changed or another request claimed it. Reopen the card to check its status."
+        : "The execution claim could not be verified. Check the card status before trying again.",
+    }, { status: claim === "conflict" ? 409 : 503 });
   }
 
   // THE DISPATCH ENVELOPE — S6/P1.
@@ -262,7 +281,7 @@ export async function applyApprovalDecision(
         // what holds for the platforms that offer no idempotency key.
         String(id)
       );
-      if (!done.ok) return NextResponse.json({ error: done.error }, { status: done.status });
+      if (!done.ok) return NextResponse.json({ error: done.error, ...(claimedAt && { execution: "needs_reconciliation" }) }, { status: done.status });
       // ACCEPTED AND CONFIRMED ARE DIFFERENT, and the dispatcher is the
       // only thing that knows which this was. Flattening them here
       // would be the "couldn't confirm" bug the type comment records.
@@ -298,6 +317,15 @@ export async function applyApprovalDecision(
 
       await service.from("ad_creatives").update({ daily_budget: details.new_budget }).eq("id", details.campaign_id);
       record({ newDailyBudget: details.new_budget, campaignId: details.campaign_id });
+    }
+    if (approval?.action_type === "review_browser_form") {
+      const details = approval.action_details as Record<string, unknown> | null;
+      const { readBrowserForm } = await import("@/lib/chat/browserTask");
+      if (details?.simulated !== true || typeof details.reviewProof !== "string" ||
+          !/^[a-f0-9]{64}$/.test(details.reviewProof) || !readBrowserForm({ item: details.item, quantity: details.quantity })) {
+        return NextResponse.json({ error: "The training worksheet is no longer valid." }, { status: 409 });
+      }
+      record({ note: "Training review recorded. Submission status: none.", simulated: true, reviewProof: details.reviewProof });
     }
 
     if (approval?.action_type === "change_campaign_targeting") {
@@ -421,7 +449,7 @@ export async function applyApprovalDecision(
         const { sendDealerEmail } = await import("@/lib/email/sendDealerEmail");
         const sent = await sendDealerEmail(service, approval.dealership_id, d.to, d.subject, d.body);
         if (!sent.success) {
-          return NextResponse.json({ error: sent.error ?? "The email didn't go out, so nothing was approved." }, { status: 500 });
+          return NextResponse.json({ error: sent.error ?? "The email provider outcome needs review.", execution: "needs_reconciliation" }, { status: 500 });
         }
         // THE SUBJECT, NOT THE ADDRESS. This is read into an LLM prompt.
         record({ emailSent: true, emailSubject: d.subject, recipientKind: "team" });
@@ -731,7 +759,7 @@ export async function applyApprovalDecision(
     }
   }
 
-  const { data, error } = await service
+  let decisionWrite = service
     .from("pending_approvals")
     .update({
       status,
@@ -745,11 +773,15 @@ export async function applyApprovalDecision(
       // "produced nothing" with "could not be read".
       result_details: status === "approved" && produced ? produced : {},
     })
-    .eq("id", id)
-    .select()
-    .single();
+    .eq("id", id).eq("dealership_id", actor.dealershipId).eq("status", "pending");
+  decisionWrite = claimedAt ? decisionWrite.eq("reviewed_at", claimedAt) : decisionWrite.is("reviewed_at", null);
+  if (approval.action_type === "review_browser_form") {
+    decisionWrite = decisionWrite.eq("action_type", approval.action_type).eq("action_details", JSON.stringify(approval.action_details));
+  }
+  const { data, error } = await decisionWrite.select().maybeSingle();
 
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  if (!data) return NextResponse.json({ error: "The decision could not be verified. Check the card status before trying again." }, { status: 409 });
 
   // S5/P1 — AN APPROVAL GRANTED IS A DECISION, so it goes on record
   // with a date to look at it. Only "approved": a rejection is the

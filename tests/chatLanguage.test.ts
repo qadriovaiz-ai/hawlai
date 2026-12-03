@@ -33,17 +33,20 @@ function db() {
       const found = rows();
       return { data: single ? found[0] ?? null : found, error: null };
     };
+    let head = false;
     const api: any = {
-      select: () => api, order: () => api, limit: () => api, gte: () => api, lt: () => api, lte: () => api,
+      select: (_columns: string, options?: { head?: boolean }) => ((head = Boolean(options?.head)), api),
+      order: () => api, limit: () => api, gte: () => api, lt: () => api, lte: () => api,
       not: () => api, is: () => api, in: () => api, ilike: () => api, or: () => api, range: () => api,
       eq: (k: string, v: any) => (filters.push((r) => r[k] === v), api),
+      neq: (k: string, v: any) => (filters.push((r) => r[k] !== v), api),
       insert: (v: any) => ((op = "insert"), (payload = v), api),
       update: (v: any) => ((op = "update"), (payload = v), api),
       upsert: (v: any) => ((op = "insert"), (payload = v), api),
       delete: () => ((op = "delete"), api),
       single: async () => run(true),
       maybeSingle: async () => run(true),
-      then: (res: any, rej: any) => Promise.resolve(run(false)).then(res, rej),
+      then: (res: any, rej: any) => Promise.resolve(head ? { count: rows().length } : run(false)).then(res, rej),
     };
     return api;
   };
@@ -176,5 +179,58 @@ describe("the generators chat hands off to", () => {
     expect(readFileSync("src/lib/webhooks/autoReplyHandler.ts", "utf8")).toContain("preferred_language: businessCtx.facts?.brand?.language");
     expect(readFileSync("src/app/api/social/management/route.ts", "utf8")).toContain('select("tone_of_voice, preferred_language")');
     expect(readFileSync("src/lib/agents/masterBrainV2.ts", "utf8")).toContain("preferred_language: socialFacts?.brand?.language ?? null");
+  });
+});
+
+describe("employee business conversations", () => {
+  it("uses the current business and corrected memory while excluding another business and lead notes", async () => {
+    setup("english");
+    tables.business_knowledge = [
+      ...STORY, { dealership_id: "d1", is_active: true, category: "hours", title: "Opening hours", content: "Tuesday to Saturday, 10 am to 6 pm" },
+    ];
+    tables.business_memory = [
+      { dealership_id: "d1", insight: "Always review courier exceptions first", category: "general", source: "manual" },
+      { dealership_id: "d1", insight: "Last winter campaign performed well", related_entity_id: "internal-campaign-id", related_entity_type: "campaign" },
+      { dealership_id: "d2", insight: "Someone else's operation", source: "manual" },
+      { dealership_id: "d1", insight: "Private lead note", related_entity_id: "lead1" },
+    ];
+    say("I’ll check the courier exceptions first.");
+    await runMasterBrainChat(db(), "d1", [], "What should we tackle first?");
+    expect(systems[0]).toContain("Tuesday to Saturday, 10 am to 6 pm");
+    expect(systems[0]).toContain("Always review courier exceptions first");
+    expect(systems[0]).toContain("Last winter campaign performed well");
+    expect(systems[0]).not.toContain("internal-campaign-id");
+    expect(systems[0]).toContain("Candle Making Workshop");
+    expect(systems[0]).not.toContain("Someone else's operation");
+    expect(systems[0]).not.toContain("Private lead note");
+  });
+
+  it("uses recorded payments to prepare a dependency-ordered plan and rejects a bare completion claim", async () => {
+    setup("english");
+    tables.orders = [{ id: "o1", dealership_id: "d1", payment_status: "pending", status: "pending" }];
+    const requests: any[] = [];
+    const responses = [
+      [{ type: "tool_use", id: "call-1", name: "get_employee_briefing", input: {} }],
+      [{ type: "tool_use", id: "call-2", name: "prepare_employee_work", input: { area: "payments" } }],
+      [{ type: "text", text: "Done!" }],
+    ];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: any) => {
+      if (!String(url).includes("anthropic")) return new Response("{}", { status: 404 });
+      requests.push(JSON.parse(init.body));
+      return Response.json({ content: responses[requests.length - 1], usage: { input_tokens: 10, output_tokens: 10 } });
+    }));
+    const turn = await runMasterBrainChat(db(), "d1", [], "Check the open payments and prepare follow-up.");
+    expect(turn.toolsUsed).toEqual(["get_employee_briefing", "prepare_employee_work"]);
+    expect(turn.artifacts.some(({ fields }) => fields?.some(({ value }) => value.includes("After step 1")))).toBe(true);
+    expect(turn.reply).toBe("The next steps are ready for review.");
+    expect(requests[2].messages.at(-1).content[0].content).toContain("waiting_on_prerequisite");
+  });
+
+  it("does not turn a bare Hindi completion into a success claim", async () => {
+    setup("english");
+    say("हो गया।");
+    const turn = await runMasterBrainChat(db(), "d1", [], "आज के ऑर्डर देखो");
+    expect(turn.reply).toBe("अभी मेरे पास कोई सत्यापित नतीजा नहीं है।");
+    expect(turn.toolsUsed).toEqual([]);
   });
 });

@@ -7,6 +7,7 @@ import { titleCaseFromSnake } from "./utils";
 // can introduce new types without a migration) and must never render as
 // a raw, unmapped machine string.
 const ACTION_TYPE_LABELS: Record<string, string> = {
+  review_browser_form: "Review training quote worksheet",
   change_campaign_budget: "Increase campaign budget",
   change_campaign_targeting: "Change campaign targeting",
   activate_ad_campaign: "Activate ad spend",

@@ -181,8 +181,11 @@ describe("4. THE QR ROUTE", () => {
   const refusals: [string, () => void][] = [
     ["an order that does not exist", () => (orderRow = null)],
     ["a website order — it pays at checkout", () => (orderRow!.channel = "website")],
+    ["a Facebook order — the Instagram flow cannot confirm it", () => (orderRow!.channel = "facebook")],
     ["an order already paid — no second way to pay", () => (orderRow!.payment_status = "paid")],
+    ["an order whose payment failed", () => (orderRow!.payment_status = "failed")],
     ["a cancelled order", () => (orderRow!.status = "cancelled")],
+    ["an order that is already confirmed even if payment is still pending", () => (orderRow!.status = "confirmed")],
     ["a business that switched Seller Mode off", () => (businessRow!.instagram_selling_enabled = false)],
     ["a business that cleared its UPI ID", () => (businessRow!.seller_upi_vpa = null)],
     ["a total of zero", () => (orderRow!.total = 0)],

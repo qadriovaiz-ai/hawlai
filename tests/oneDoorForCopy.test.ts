@@ -144,6 +144,8 @@ const MIGRATING: Record<string, string> = {
  * a future unguarded generator would hide behind.
  */
 const NOT_COPY: Record<string, string> = {
+  "src/lib/businessBrain/employeeDesk.ts": "returns provider-cited public source excerpts for internal research",
+  "src/lib/businessBrain/employeeDocument.ts": "returns provider-cited source passages for internal document review",
   // C2 step 4a, added 2026-10-16. THE OPPOSITE OF A GENERATOR: it is
   // given finished copy and reports the claims that copy makes, in
   // English canonical form, so the entailment step can check them

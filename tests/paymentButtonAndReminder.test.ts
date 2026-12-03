@@ -104,7 +104,7 @@ describe("2. 'YES, RECEIVED'", () => {
   it("GOES THROUGH THE ORDER'S OWN CARD, AS THE OWNER, LABELLED WHATSAPP — and says what happened", async () => {
     const reply = await handlePaymentTap(db(), BUSINESS, "919800000001", `pay_yes:${ORDER_ID}`, NOW);
     expect(queries[0].filters).toEqual({ dealership_id: "d1", action_type: "confirm_dm_payment", status: "pending", "action_details->>order_id": ORDER_ID });
-    expect(decisions).toEqual([["ap-1", { status: "approved" }, { userId: "owner-1", role: "owner", label: "whatsapp:919800000001" }]]);
+    expect(decisions).toEqual([["ap-1", { status: "approved" }, { userId: "owner-1", dealershipId: "d1", role: "owner", label: "whatsapp:919800000001" }]]);
     expect(reply).toBe("Order #6B1F0C confirmed as paid (₹950). Stock updated.");
     expect(confirms).toEqual([]);
   });

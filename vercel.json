@@ -1,7 +1,7 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "buildCommand": "next build",
+  "buildCommand": "node scripts/verify-isolated-preview.mjs && next build",
   "devCommand": "next dev",
   "installCommand": "npm install",
   "outputDirectory": ".next",
@@ -9,15 +9,5 @@
     "deploymentEnabled": {
       "wp00a-preview": false
     }
-  },
-  "crons": [
-    {
-      "path": "/api/autopilot/daily-run?group=signals",
-      "schedule": "0 3 * * *"
-    },
-    {
-      "path": "/api/autopilot/daily-run?group=heavy",
-      "schedule": "30 3 * * *"
-    }
-  ]
+  }
 }

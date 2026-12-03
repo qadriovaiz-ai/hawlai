@@ -150,6 +150,7 @@ const NOT_COLLECTED: Record<string, Measure> = {
   // the order itself, which the Orders tab shows, not a number this
   // results job reads.
   confirm_dm_payment: { metric: "orders confirmed paid", source: null, direction: "up" },
+  review_browser_form: { metric: "training worksheets reviewed", source: null, direction: "up" },
   // 28 Nov 2026, Seller Mode FU1. NOT COLLECTED: the measure is orders
   // placed after a nudge, which nothing links back to the nudge yet.
   // 28 Nov 2026, Seller Mode O5/FU2. NOT COLLECTED: whether the customer

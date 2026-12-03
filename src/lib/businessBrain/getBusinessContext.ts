@@ -35,6 +35,7 @@ export interface BusinessContext {
   brandVoice: BrandVoiceProfile | null;
   team: { id: string; role: string; email: string }[];
   memories: string[];
+  memoryRecords?: { insight: string; source: string; category: string }[];
   /**
    * The canonical facts — products with photos and stock, live offers,
    * shipping, counts. Null only when they couldn't be read at all;
@@ -49,14 +50,20 @@ export async function getKnowledgeFacts(supabase: any, dealershipId: string): Pr
 }
 
 export async function getBusinessContext(supabase: any, dealershipId: string, leadId?: string): Promise<BusinessContext> {
-  const [facts, { data: team }, memories] = await Promise.all([
+  const [facts, { data: team }, memory] = await Promise.all([
     gatherBusinessFactsSafely(supabase, dealershipId),
     supabase.from("team_members").select("id, role, email").eq("dealership_id", dealershipId).eq("status", "active"),
     leadId
-      ? getLeadMemory(supabase, dealershipId, leadId)
-      // Most recent 20 — an old, stale memory naturally falls out of
-      // context rather than the list growing unbounded forever.
-      : supabase.from("business_memory").select("insight").eq("dealership_id", dealershipId).order("created_at", { ascending: false }).limit(20).then((r: any) => (r.data ?? []).map((row: any) => row.insight)),
+      ? getLeadMemory(supabase, dealershipId, leadId).then((memories) => ({ memories }))
+      : supabase.from("business_memory").select("insight, source, category, related_entity_id, related_entity_type")
+        .eq("dealership_id", dealershipId).order("updated_at", { ascending: false, nullsFirst: false })
+        .order("created_at", { ascending: false }).limit(40).then((result: any) => {
+          const records = (result.error ? [] : result.data ?? [])
+            .filter((row: any) => typeof row.insight === "string" && row.insight.trim() &&
+              ((!row.related_entity_id && !row.related_entity_type) || ["campaign", "ad_creative"].includes(row.related_entity_type)))
+            .slice(0, 20).map(({ insight, source, category }: any) => ({ insight, source, category })) as NonNullable<BusinessContext["memoryRecords"]>;
+          return { memories: records.map(({ insight }) => insight), memoryRecords: records };
+        }),
   ]);
 
   // The facts read is one query set; if it fails wholesale (never
@@ -78,7 +85,7 @@ export async function getBusinessContext(supabase: any, dealershipId: string, le
       knowledgeFacts,
       brandVoice: brandProfile?.brand_voice ?? null,
       team: team ?? [],
-      memories,
+      ...memory,
       facts: null,
     };
   }
@@ -92,7 +99,7 @@ export async function getBusinessContext(supabase: any, dealershipId: string, le
     knowledgeFacts: facts.ownerFacts,
     brandVoice: facts.brand.voice,
     team: team ?? [],
-    memories,
+    ...memory,
     facts,
   };
 }

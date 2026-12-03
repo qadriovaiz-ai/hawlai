@@ -93,8 +93,11 @@ import { code, sourceWithComments } from "./helpers/source";
 // new_category and visibility, and its description names them — the
 // founder asked for any product field to be editable from chat and
 // WhatsApp. Same tool, same one-field-per-card rule. One cache warm.
-const FINGERPRINT = "098459c27fab5a04ac2c2f2a0869acb41a8f00b291215a562c2c83c237b1ba73";
-const TOOL_COUNT = 63;
+// Employee chat adds briefing, preparation and progress. Voice task assignment adds an optional assignee email.
+// Milestone 4 adds seven administration, finance and research tools and task deadlines.
+// Milestone 5 adds the browser task planner to the typed and voice inventories.
+const FINGERPRINT = "efe7e4d1f9c71aef6413e2ee04a6abfd3c88f80701431ee8fbe995f4db2537a9";
+const TOOL_COUNT = 74;
 
 describe("1. ONE DEFINITION, IN ONE PLACE, IN ONE ORDER", () => {
   it("THE PROMPT-CACHE PREFIX IS WHAT IT WAS", () => {
@@ -134,7 +137,7 @@ describe("1. ONE DEFINITION, IN ONE PLACE, IN ONE ORDER", () => {
 });
 
 describe("2. EVERY SCHEMA IS A CLASSIFIED TOOL", () => {
-  it("THE SCHEMAS AND THE FAMILIES ARE THE SAME 59 TOOLS", () => {
+  it("the schemas and classified tool families match", () => {
     // S6/P2 classified the tools by reading `executeTool`'s cases.
     // This ties the classification to the SCHEMAS as well, so a tool
     // the model can call but nobody classified cannot exist — and

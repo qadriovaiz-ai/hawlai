@@ -122,7 +122,7 @@ describe("what the chat is told about applying it", () => {
     expect(route).toMatch(/verified: Boolean\(verification\.verified\)/);
     const chat = readFileSync("src/components/chat/MasterChatPage.tsx", "utf8");
     // The verdict is what the owner reads, not a generic "Applied."
-    expect(chat).toContain("data?.publish?.message ?? \"Applied to your store.\"");
+    expect(chat).toContain("data?.publish?.message ?? receipt ?? \"Approved.\"");
     expect(chat).toContain("data?.publish?.verified === false");
   });
 });

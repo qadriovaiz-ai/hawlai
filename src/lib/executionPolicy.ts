@@ -31,6 +31,7 @@ export interface ActionPolicy {
 // that row type exists (P0 11d) — getActionPolicy(approval.action_type)
 // must actually hit, not silently miss on a naming mismatch.
 export const ACTION_POLICIES: Record<string, ActionPolicy> = {
+  review_browser_form: { actionType: "create", riskLevel: "low", description: "Record human review of a training browser worksheet", requiresApproval: true },
   // Revised after reading the actual route (10b): "launching" an ad
   // always creates the Meta campaign/adset/ad as status: "PAUSED" —
   // real external resources and real AI cost, but zero spend starts
